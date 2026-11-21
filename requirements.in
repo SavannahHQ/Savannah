@@ -1,0 +1,60 @@
+# The packages Savannah itself imports or names in its settings.
+#
+# requirements.txt is compiled from this file and pins every package that ends up
+# installed, including the ones these depend on. Change this file, then regenerate
+# requirements.txt as described under "Changing the requirements" in README.md.
+# Do not edit requirements.txt by hand.
+
+# Django and the apps in INSTALLED_APPS
+Django==3.1.14
+djangorestframework==3.11.1
+django-crispy-forms==1.9.1
+django-imagekit==4.0.2
+django-imagekit-cropper==1.16
+django-markdownify==0.9.0
+django-notifications-hq==1.6.0
+django-totd==1.0.2
+dj-stripe==2.3.0
+# dj-stripe 2.3.0 imports pkg_resources, which is part of setuptools. The last
+# setuptools for Python 3.8 still ships it.
+setuptools
+# Only loaded when DEBUG is on, by savannah/urls.py.
+django-debug-toolbar==2.2
+
+# django-markdownify 0.9.0 reads bleach.sanitizer.ALLOWED_STYLES, which bleach 5 removed.
+bleach<5
+# ImageField needs Pillow, and nothing else declares it. 10.4.0 is the last release
+# for Python 3.8.
+Pillow
+jsonfield==3.1.0
+stripe==2.50.0
+
+# Database driver
+psycopg2-binary==2.8.6
+
+# Importers and integrations
+django-ical==1.7.1
+icalendar==4.0.7
+python-dateutil
+python-twitter-v2==0.7.9
+requests
+requests-oauthlib
+pytz==2019.3
+
+# S3 storage for static and media files (savannah/utils.py). django-storages does not
+# declare boto3, the S3 backend imports it.
+django-storages==1.9.1
+boto3
+
+# Management commands
+names==0.3.0
+pid==3.0.4
+python-lorem==1.1.2
+scikit-learn==1.0.2
+
+# Not imported by Savannah: these come in through the packages above and are kept at
+# the versions already in use until the packages that need them are upgraded.
+asgiref==3.2.10
+django-appconf==1.0.4
+django-model-utils==4.0.0
+swapper==1.1.2.post1

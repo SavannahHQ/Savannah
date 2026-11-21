@@ -1,0 +1,10 @@
+# What is needed to run the tests, on top of requirements.txt.
+#
+# requirements-dev.txt is compiled from this file, see "Changing the requirements" in
+# README.md. Do not edit requirements-dev.txt by hand.
+
+# Keep anything both files install at the version requirements.txt pins.
+-c requirements.txt
+
+pytest==7.4.4
+pytest-django==4.5.2

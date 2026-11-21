@@ -6,10 +6,10 @@ Join the beta testing program at [SavannahHQ.com](https://savannahhq.com)
 
 ## Create a Development environment
 
-To get started running Savannah in your development environment, first create a Python virtualenv:
+To get started running Savannah in your development environment, first create a Python 3.8 virtualenv (the requirements are pinned for that version):
 
 ```
-virtualenv --python=python3 ./env
+virtualenv --python=python3.8 ./env
 ```
 
 Then install the requirements:
@@ -84,3 +84,20 @@ export DATABASE_HOST=localhost DATABASE_NAME=savannah DATABASE_USER=savannah DAT
 ```
 
 `DATABASE_PORT` defaults to 5432. The tests never touch `DATABASE_NAME` itself: they create and drop a separate `test_<DATABASE_NAME>` database (or the one named by `TEST_DATABASE_NAME`), so the user needs permission to create databases. The settings they run with are in `savannah/test_settings.py`.
+
+## Changing the requirements
+
+`requirements.in` lists the packages Savannah uses directly. `requirements.txt` is compiled from it for Python 3.8 and pins every package that gets installed, together with the hashes of the files pip is allowed to download for it. `requirements-dev.in` and `requirements-dev.txt` do the same for the test tools. The compiled files are for Linux and macOS: `--python-platform linux` leaves out packages that are only needed on Windows.
+
+To add, remove or change a package, edit the `.in` file and compile again with [uv](https://docs.astral.sh/uv/). Compile `requirements.txt` first, because `requirements-dev.in` takes the versions of the packages they share from it:
+
+```
+uv pip compile requirements.in --python-version 3.8 --python-platform linux --generate-hashes --exclude-newer 7d -o requirements.txt
+uv pip compile requirements-dev.in --python-version 3.8 --python-platform linux --generate-hashes --exclude-newer 7d -o requirements-dev.txt
+```
+
+This leaves every other package at the version that is already pinned. Add `--upgrade-package <name>` to move one package to its newest allowed version, or `--upgrade` to move all of them. Commit the `.in` and the `.txt` files together.
+
+`--exclude-newer 7d` ignores releases that are less than a week old, so that a release which turns out to be broken or malicious has time to be noticed and withdrawn before it can be locked.
+
+Because the compiled files carry hashes, pip refuses to install a package that is not listed in them, so do not edit them by hand. The one thing pip still downloads without a pin is the setuptools it uses in a throwaway environment to build the few packages that are only published as source.
