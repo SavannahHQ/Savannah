@@ -66,4 +66,3 @@ asgiref==3.2.10
 django-appconf==1.0.4
 django-model-utils==4.0.0
 swapper==1.1.2.post1
-pilkit==2.0
