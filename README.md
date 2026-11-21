@@ -18,6 +18,8 @@ Then install the requirements:
 ./env/bin/pip install -r requirements.txt
 ```
 
+On Linux, on both x86_64 and ARM, this needs no compiler or system library: every package with compiled parts is installed as a ready-built wheel.
+
 Next you'll need to initialize the database and create an admin account:
 
 ```

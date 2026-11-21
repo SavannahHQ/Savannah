@@ -30,7 +30,8 @@ jsonfield==3.1.0
 stripe==2.50.0
 
 # Database driver
-psycopg2-binary==2.8.6
+# 2.9.10 has no wheel for Python 3.8 on Apple silicon.
+psycopg2-binary==2.9.9
 
 # Importers and integrations
 django-ical==1.7.1
