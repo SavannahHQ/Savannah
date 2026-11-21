@@ -28,6 +28,24 @@ BLOG_FEED = """<?xml version="1.0" encoding="UTF-8"?>
 </rss>
 """.encode()
 
+RELEASE_FEED = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Release notes</title>
+    <link>https://blog.example.com</link>
+    <description>What changed in each release</description>
+    <item>
+      <title>Launch day 🚀</title>
+      <link>https://blog.example.com/launch</link>
+      <dc:creator>Ada Lovelace</dc:creator>
+      <pubDate>Tue, 03 Nov 2026 09:00:00 +0000</pubDate>
+      <description>The new release is out today. Thank you to everyone who tested
+      the release candidates, reported problems and sent in fixes.</description>
+    </item>
+  </channel>
+</rss>
+""".encode()
+
 MEETUP_CALENDAR = b"""BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//Example//Community Calendar//EN
@@ -71,6 +89,16 @@ def test_rss_import_records_each_article_as_a_blog_post(acme, web):
         article.conversation.content
         == "Déjà trois cents membres : merci à toutes et à tous."
     )
+
+
+def test_rss_import_keeps_a_lone_emoji_in_an_english_feed(acme, web):
+    """One multi-byte character in an otherwise plain feed is imported as written."""
+    web.responses[("GET", FEED_URL)] = ("application/rss+xml", RELEASE_FEED)
+    channel = add_channel(acme.community, connector="corm.plugins.rss", url=FEED_URL)
+
+    RssImporter(channel.source).run()
+
+    assert Contribution.objects.get(channel=channel).title == "Launch day 🚀"
 
 
 def test_ical_import_records_the_event_with_its_attendees(acme, web):
