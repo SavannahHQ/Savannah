@@ -1,7 +1,12 @@
 import datetime
+import http.server
+import io
+import threading
 import types
 
 import pytest
+import requests
+from urllib3.response import HTTPResponse
 
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
@@ -224,6 +229,97 @@ def create_community(*, owner, name, api_key):
 @pytest.fixture(autouse=True)
 def media_root(settings, tmp_path):
     settings.MEDIA_ROOT = str(tmp_path)
+
+
+@pytest.fixture
+def remote_service(monkeypatch, tmp_path):
+    """A stand-in for a third-party web service, listening on this machine only.
+
+    Fill `responses` with `(method, path): (content_type, body)`; every request that
+    arrives is appended to `requests`. Code under test talks to it over real HTTP, so
+    the HTTP libraries the application depends on are exercised and nothing leaves
+    the machine.
+    """
+    # Whatever proxy or AWS profile the developer has configured must not come into it.
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    no_profile = tmp_path / "aws-profile"
+    no_profile.touch()
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(no_profile))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(no_profile))
+    # oauthlib only talks to a token endpoint over plain HTTP when told it may.
+    monkeypatch.setenv("OAUTHLIB_INSECURE_TRANSPORT", "1")
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def respond(self):
+            length = int(self.headers.get("Content-Length", 0))
+            path = self.path.partition("?")[0]
+            service.requests.append(
+                types.SimpleNamespace(
+                    method=self.command,
+                    path=path,
+                    headers=self.headers,
+                    body=self.rfile.read(length),
+                )
+            )
+            response = service.responses.get((self.command, path))
+            content_type, body = response or ("text/plain", b"")
+            self.send_response(200 if response else 404)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        do_GET = do_HEAD = do_POST = do_PUT = respond
+
+        def log_message(self, format, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    service = types.SimpleNamespace(
+        url=f"http://127.0.0.1:{server.server_address[1]}", responses={}, requests=[]
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield service
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+@pytest.fixture
+def web(monkeypatch):
+    """Answers the HTTP requests sent with requests, so none of them reaches the network.
+
+    Fill `responses` with `(method, url): (content_type, body)`, the URL without its
+    query string; every request sent is appended to `requests`. Any other request
+    raises, and fails the test even if the code under test catches the error.
+    Everything above the transport adapter runs as it would for real.
+    """
+    service = types.SimpleNamespace(responses={}, requests=[], unexpected=[])
+
+    def send(adapter, request, **kwargs):
+        service.requests.append(request)
+        try:
+            content_type, body = service.responses[
+                (request.method, request.url.partition("?")[0])
+            ]
+        except KeyError:
+            service.unexpected.append(f"{request.method} {request.url}")
+            raise AssertionError(
+                f"Unexpected request: {request.method} {request.url}"
+            ) from None
+        raw = HTTPResponse(
+            body=io.BytesIO(body),
+            headers={"Content-Type": content_type, "Content-Length": str(len(body))},
+            status=200,
+            preload_content=False,
+        )
+        return adapter.build_response(request, raw)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    yield service
+    assert not service.unexpected, f"Unexpected requests: {service.unexpected}"
 
 
 @pytest.fixture
