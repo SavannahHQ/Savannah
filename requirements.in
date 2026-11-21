@@ -19,7 +19,7 @@ dj-stripe==2.3.0
 # setuptools for Python 3.8 still ships it.
 setuptools
 # Only loaded when DEBUG is on, by savannah/urls.py.
-django-debug-toolbar==2.2
+django-debug-toolbar==2.2.1
 
 # django-markdownify 0.9.0 reads bleach.sanitizer.ALLOWED_STYLES, which bleach 5 removed.
 bleach<5
@@ -39,12 +39,20 @@ python-dateutil
 python-twitter-v2==0.7.9
 requests
 requests-oauthlib
-pytz==2019.3
+# oauthlib 3.3 adds a device-authorization server with an unfixed vulnerability on
+# Python 3.8. Savannah is only ever an OAuth client, so it gains nothing from 3.3.
+oauthlib<3.3
+pytz
 
 # S3 storage for static and media files (savannah/utils.py). django-storages does not
 # declare boto3, the S3 backend imports it.
 django-storages==1.9.1
-boto3
+# boto3 1.36 started adding a checksum to every upload, which S3-compatible services
+# other than AWS can reject.
+boto3<1.36
+# botocore needs urllib3 1.26 on Python 3.8. Left to itself the resolver prefers
+# urllib3 2 and falls back to a boto3 old enough not to mind.
+urllib3<2
 
 # Management commands
 names==0.3.0
@@ -58,3 +66,4 @@ asgiref==3.2.10
 django-appconf==1.0.4
 django-model-utils==4.0.0
 swapper==1.1.2.post1
+pilkit==2.0
