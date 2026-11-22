@@ -14,6 +14,7 @@
     <div class="card shadow h-100 py-2">
     <div class="card-body">
         <div class="align-items-center">
+            {% if form %}
             <h2>Get Started with Savannah</h2>
 
             <form class="form" action="{% url 'add-community' %}" method="POST" enctype="multipart/form-data">
@@ -25,6 +26,10 @@
             </div>
             <button class="btn btn-success" type="submit">Start Your Community!</button>
             </form>
+            {% else %}
+            <h2>Ask an administrator for a community</h2>
+            <p>On this site new communities are created by its administrators.</p>
+            {% endif %}
         </div>
     </div>
     </div>

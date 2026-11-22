@@ -2,6 +2,7 @@ from django.core.management.base import BaseCommand, CommandError
 import datetime
 import re
 import string
+from django.apps import apps
 from django.contrib.auth.models import User, Group
 from corm.models import Community, Tag
 
@@ -29,3 +30,10 @@ class Command(BaseCommand):
 
         thankful = Tag.objects.create(name="thankful", community=community, color="aff5ab", keywords="thanks, thank you, thx, thank yo")
         greeting = Tag.objects.create(name="greeting", community=community, color="abdef5", keywords="welcome, hi, hello")
+
+        if not apps.is_installed('billing'):
+            # No subscription will activate this community later, so it starts out
+            # ready to use, as one created on the website does.
+            community.status = Community.ACTIVE
+            community.save()
+            community.bootstrap()

@@ -51,7 +51,9 @@
             <img id="logo" src="{% static 'savannah/Savannah256.png' %}" />
             <div>
 
-            {% if BETA %}
+            {% if not CAN_ADD_COMMUNITY %}
+            <p>On this site new communities are created by its administrators.</p>
+            {% elif BETA %}
                 {% if OPEN_BETA %}
                 <p>Savannah is currently in a open-beta program. </p>
                 <p>You can get free early-access to Savannah to help us test it and provide feedback while we build it.</p>

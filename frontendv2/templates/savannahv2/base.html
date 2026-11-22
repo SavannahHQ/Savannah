@@ -421,8 +421,10 @@
                 {% endfor %}
                 <div class="dropdown-divider"></div>
                 {% endif %}
-                <a class="dropdown-item text-right" href="{% url 'add-community' %}">New Community <i class="text-lg fas fa-plus-square fa-fw m-2 text-gray-600"> </i></a>
                 {% endcache %}
+                {% if CAN_ADD_COMMUNITY %}
+                <a class="dropdown-item text-right" href="{% url 'add-community' %}">New Community <i class="text-lg fas fa-plus-square fa-fw m-2 text-gray-600"> </i></a>
+                {% endif %}
               </div>
           </li>
 

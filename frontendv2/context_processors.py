@@ -21,6 +21,12 @@ def colors(request):
 
 def billing(request):
     """
-    Tells templates whether they may link to the billing pages
+    Tells templates whether they may link to the billing pages, and whether to
+    offer this user a new community: without billing or the demo, that takes the
+    permission to add one
     """
-    return {'BILLING_ENABLED': apps.is_installed('billing')}
+    billing_enabled = apps.is_installed('billing')
+    return {
+        'BILLING_ENABLED': billing_enabled,
+        'CAN_ADD_COMMUNITY': billing_enabled or settings.IS_DEMO or request.user.has_perm('corm.add_community'),
+    }
