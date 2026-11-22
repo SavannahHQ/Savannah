@@ -186,6 +186,7 @@ TEMPLATES = [
                 "simple_ga.context_processors.events",
                 "frontendv2.context_processors.colors",
                 "frontendv2.context_processors.fonts",
+                "frontendv2.context_processors.billing",
             ],
         },
     },

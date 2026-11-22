@@ -1,6 +1,7 @@
 import operator
 import datetime
 import json
+from django.apps import apps
 from django.http import HttpResponse
 from django.shortcuts import render, get_object_or_404, Http404, redirect, reverse
 from django.contrib.auth.decorators import login_required
@@ -12,6 +13,7 @@ from django.contrib import messages
 from django.conf import settings
 from django import forms
 from django.views.decorators.csrf import csrf_exempt
+from django.utils.html import format_html
 
 from corm.models import *
 from frontendv2 import colors
@@ -198,7 +200,9 @@ class SavannahView:
 
     def _add_sources_message(self):
         if self.request.method == "GET" and self.request.user.is_authenticated:
-            if self.community.status == Community.SUSPENDED:
+            if not apps.is_installed('billing') and self.community.status in (Community.SETUP, Community.SUSPENDED, Community.DEACTIVE):
+                messages.warning(self.request, format_html("Savannah is not importing data for this community because its status is <b>{}</b>. A site administrator can change the status to Active in the admin.", self.community.get_status_display()))
+            elif self.community.status == Community.SUSPENDED:
                 messages.warning(self.request, "Updates to this community have been suspended due to a billing problem. Please update your <a href=\"%s\">billing information</a> to resume updates." % reverse('billing:manage_account', kwargs={'community_id':self.community.id}))
             elif self.community.status == Community.DEACTIVE:
                 messages.error(self.request, "This community has been deactivated and will not recieve updates. You may reactive is by <a href=\"%s\">starting a new subscription</a>." % (reverse('billing:signup_subscribe', kwargs={'community_id':self.community.id}),))

@@ -1,3 +1,4 @@
+from django.apps import apps
 from django.conf import settings
 from . import colors as savannah_colors
 
@@ -17,3 +18,9 @@ def colors(request):
     """
 
     return {'colors': savannah_colors}
+
+def billing(request):
+    """
+    Tells templates whether they may link to the billing pages
+    """
+    return {'BILLING_ENABLED': apps.is_installed('billing')}
