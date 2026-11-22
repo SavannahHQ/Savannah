@@ -14,8 +14,20 @@ concurrency:
 
 jobs:
   test:
+    name: test (billing ${{ matrix.billing }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - billing: "on"
+            enabled: "true"
+            requirements: -r requirements.txt -r requirements-billing.txt -r requirements-dev.txt
+          # Without dj-stripe and stripe, the way an installation without billing runs.
+          - billing: "off"
+            enabled: "false"
+            requirements: -r requirements.txt -r requirements-dev.txt
     services:
       postgres:
         image: postgres:13
@@ -37,6 +49,7 @@ jobs:
       DATABASE_NAME: savannah
       DATABASE_USER: savannah
       DATABASE_PASSWORD: savannah
+      BILLING_ENABLED: ${{ matrix.enabled }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +58,7 @@ jobs:
         with:
           python-version: "3.8"
       - name: Install requirements
-        run: pip install -r requirements.txt -r requirements-billing.txt -r requirements-dev.txt
+        run: pip install ${{ matrix.requirements }}
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
       - name: Run Django system checks
