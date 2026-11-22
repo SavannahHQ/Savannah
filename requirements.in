@@ -14,10 +14,6 @@ django-imagekit-cropper==1.16
 django-markdownify==0.9.0
 django-notifications-hq==1.6.0
 django-totd==1.0.2
-dj-stripe==2.3.0
-# dj-stripe 2.3.0 imports pkg_resources, which is part of setuptools. The last
-# setuptools for Python 3.8 still ships it.
-setuptools
 # Only loaded when DEBUG is on, by savannah/urls.py.
 django-debug-toolbar==2.2.1
 
@@ -27,7 +23,6 @@ bleach<5
 # for Python 3.8.
 Pillow
 jsonfield==3.1.0
-stripe==2.50.0
 
 # Database driver
 # 2.9.10 has no wheel for Python 3.8 on Apple silicon.

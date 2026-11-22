@@ -45,7 +45,7 @@ jobs:
         with:
           python-version: "3.8"
       - name: Install requirements
-        run: pip install -r requirements.txt -r requirements-dev.txt
+        run: pip install -r requirements.txt -r requirements-billing.txt -r requirements-dev.txt
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
       - name: Run Django system checks

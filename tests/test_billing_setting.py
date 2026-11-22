@@ -138,3 +138,32 @@ def test_billing_urls_are_not_routed():
     """Nothing answers under /billing/."""
     with pytest.raises(Resolver404):
         resolve("/billing/stripe/webhook/")
+
+
+def test_settings_explain_missing_billing_requirements():
+    """Billing on without dj-stripe stops at once and says what to install or set."""
+    hide_billing_packages = (
+        "import importlib.util as util\n"
+        "find_spec = util.find_spec\n"
+        "util.find_spec = lambda name, *args: (\n"
+        "    None if name in ('djstripe', 'stripe') else find_spec(name, *args)\n"
+        ")\n"
+        "import savannah.settings\n"
+    )
+
+    result = run_python("-c", hide_billing_packages, BILLING_ENABLED="true")
+
+    assert result.returncode != 0
+    assert "ImproperlyConfigured: BILLING_ENABLED is on" in result.stderr
+    assert "pip install -r requirements-billing.txt" in result.stderr
+    assert "BILLING_ENABLED=false" in result.stderr
+
+
+@pytest.mark.skipif(BILLING_INSTALLED, reason="dj-stripe is installed")
+def test_manage_py_explains_missing_billing_requirements():
+    """Without the billing requirements, the default settings say what is wrong."""
+    result = run_python("manage.py", "check", BILLING_ENABLED="true")
+
+    assert result.returncode != 0
+    assert "pip install -r requirements-billing.txt" in result.stderr
+    assert "ModuleNotFoundError" not in result.stderr

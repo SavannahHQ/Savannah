@@ -1,0 +1,14 @@
+# What billing needs on top of requirements.txt: the packages the billing app imports.
+# Install it when BILLING_ENABLED is on, which is the default.
+#
+# requirements-billing.txt is compiled from this file, see "Changing the requirements"
+# in README.md. Do not edit requirements-billing.txt by hand.
+
+# Keep anything both files install at the version requirements.txt pins.
+-c requirements.txt
+
+dj-stripe==2.3.0
+stripe==2.50.0
+# dj-stripe 2.3.0 imports pkg_resources, which is part of setuptools. The last
+# setuptools for Python 3.8 still ships it.
+setuptools

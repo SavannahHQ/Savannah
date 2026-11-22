@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/3.0/ref/settings/
 """
 
+import importlib.util
 import os
 from django.contrib.messages import constants as messages
 from django.core.exceptions import ImproperlyConfigured
@@ -92,7 +93,8 @@ MAX_IMPORT_HISTORY_DAYS=180
 # Billing: plans, plan limits and Stripe subscriptions, as on the hosted service.
 # On unless the BILLING_ENABLED environment variable is 0, false, no or off (1, true,
 # yes and on say on; not set, or set to nothing, is on as well). With it off the
-# billing and dj-stripe apps are not loaded, every community is unlimited. Always set it through the
+# billing and dj-stripe apps are not loaded, every community is unlimited and
+# requirements-billing.txt does not need to be installed. Always set it through the
 # environment, in every process that runs Savannah: INSTALLED_APPS below is built
 # from it, and Savannah refuses to start if a settings module assigns it a different
 # value afterwards. See "Running without billing" in README.md.
@@ -135,6 +137,14 @@ INSTALLED_APPS = [
 ]
 
 if BILLING_ENABLED:
+    # Checked here because a missing app otherwise surfaces as a ModuleNotFoundError
+    # from inside Django's app loading, before any system check can explain it.
+    if importlib.util.find_spec('djstripe') is None or importlib.util.find_spec('stripe') is None:
+        raise ImproperlyConfigured(
+            "BILLING_ENABLED is on, but dj-stripe and stripe are not installed. "
+            "Install them with 'pip install -r requirements-billing.txt', or set the "
+            "environment variable BILLING_ENABLED=false to run Savannah without billing."
+        )
     INSTALLED_APPS += [
         'djstripe',
         'billing.apps.BillingConfig',

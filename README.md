@@ -20,6 +20,22 @@ Then install the requirements:
 
 On Linux, on both x86_64 and ARM, this needs no compiler or system library: every package with compiled parts is installed as a ready-built wheel.
 
+**If you already run Savannah with billing, install `requirements-billing.txt` as well as `requirements.txt` from now on.** dj-stripe and stripe have moved there, and Savannah does not start with billing on until they are installed. A settings module that does not import `savannah.settings` also has to define `BILLING_ENABLED` itself, `True` if `billing` is in its `INSTALLED_APPS` and `False` if not.
+
+Savannah can charge for plans through Stripe, the way the hosted service does. That is controlled by the `BILLING_ENABLED` environment variable and it is **on unless you turn it off**. Choose one of the two before going further:
+
+- To run your own Savannah without billing, turn it off. Nothing more needs to be installed.
+
+  ```
+  export BILLING_ENABLED=false
+  ```
+
+- To run with billing, also install its requirements and give dj-stripe your Stripe keys in your settings module. `migrate`, `runserver` and every other command stop with dj-stripe's `Could not find a Stripe API key` until `STRIPE_TEST_SECRET_KEY` or `STRIPE_LIVE_SECRET_KEY`, `STRIPE_LIVE_MODE` and `DJSTRIPE_WEBHOOK_SECRET` are set. The billing pages also read `STRIPE_SECRET_KEY`, `STRIPE_PUBLIC_KEY` and `STRIPE_PRODUCT_ID`.
+
+  ```
+  ./env/bin/pip install -r requirements.txt -r requirements-billing.txt
+  ```
+
 Next you'll need to initialize the database and create an admin account:
 
 ```
@@ -75,7 +91,7 @@ The tests need Python 3.8 and a PostgreSQL server, because they build their data
 Install the test tools next to the application requirements:
 
 ```
-./env/bin/pip install -r requirements.txt -r requirements-dev.txt
+./env/bin/pip install -r requirements.txt -r requirements-billing.txt -r requirements-dev.txt
 ```
 
 Tell the tests where PostgreSQL is and run them:
@@ -85,16 +101,17 @@ export DATABASE_HOST=localhost DATABASE_NAME=savannah DATABASE_USER=savannah DAT
 ./env/bin/pytest
 ```
 
-`DATABASE_PORT` defaults to 5432. The tests never touch `DATABASE_NAME` itself: they create and drop a separate `test_<DATABASE_NAME>` database (or the one named by `TEST_DATABASE_NAME`), so the user needs permission to create databases. The settings they run with are in `savannah/test_settings.py`.
+`DATABASE_PORT` defaults to 5432. The tests never touch `DATABASE_NAME` itself: they create and drop a separate `test_<DATABASE_NAME>` database (or the one named by `TEST_DATABASE_NAME`) and, for the test that turns billing off for an existing database, a second one with `_billing_switch` added to that name, so the user needs permission to create databases. The settings they run with are in `savannah/test_settings.py`.
 
 ## Changing the requirements
 
-`requirements.in` lists the packages Savannah uses directly. `requirements.txt` is compiled from it for Python 3.8 and pins every package that gets installed, together with the hashes of the files pip is allowed to download for it. `requirements-dev.in` and `requirements-dev.txt` do the same for the test tools. The compiled files are for Linux and macOS: `--python-platform linux` leaves out packages that are only needed on Windows.
+`requirements.in` lists the packages Savannah uses directly. `requirements.txt` is compiled from it for Python 3.8 and pins every package that gets installed, together with the hashes of the files pip is allowed to download for it. `requirements-billing.in` and `requirements-billing.txt` do the same for what billing adds (dj-stripe and stripe), and `requirements-dev.in` and `requirements-dev.txt` for the test tools. The compiled files are for Linux and macOS: `--python-platform linux` leaves out packages that are only needed on Windows.
 
-To add, remove or change a package, edit the `.in` file and compile again with [uv](https://docs.astral.sh/uv/). Compile `requirements.txt` first, because `requirements-dev.in` takes the versions of the packages they share from it:
+To add, remove or change a package, edit the `.in` file and compile again with [uv](https://docs.astral.sh/uv/). Compile `requirements.txt` first, because the other two take the versions of the packages they share from it:
 
 ```
 uv pip compile requirements.in --python-version 3.8 --python-platform linux --generate-hashes --exclude-newer 7d -o requirements.txt
+uv pip compile requirements-billing.in --python-version 3.8 --python-platform linux --generate-hashes --exclude-newer 7d -o requirements-billing.txt
 uv pip compile requirements-dev.in --python-version 3.8 --python-platform linux --generate-hashes --exclude-newer 7d -o requirements-dev.txt
 ```
 
