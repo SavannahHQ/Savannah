@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/3.0/ref/settings/
 
 import os
 from django.contrib.messages import constants as messages
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -88,6 +89,24 @@ MAX_CHANNEL_IMPORT_FAILURES = 24
 MAX_SOURCE_IMPORT_FAILURES = 48
 MAX_IMPORT_HISTORY_DAYS=180
 
+# Billing: plans, plan limits and Stripe subscriptions, as on the hosted service.
+# On unless the BILLING_ENABLED environment variable is 0, false, no or off (1, true,
+# yes and on say on; not set, or set to nothing, is on as well). With it off the
+# billing and dj-stripe apps are not loaded, every community is unlimited. Always set it through the
+# environment, in every process that runs Savannah: INSTALLED_APPS below is built
+# from it, and Savannah refuses to start if a settings module assigns it a different
+# value afterwards. See "Running without billing" in README.md.
+_billing_enabled = os.environ.get('BILLING_ENABLED', '').strip().lower()
+if _billing_enabled in ('', '1', 'true', 'yes', 'on'):
+    BILLING_ENABLED = True
+elif _billing_enabled in ('0', 'false', 'no', 'off'):
+    BILLING_ENABLED = False
+else:
+    raise ImproperlyConfigured(
+        "The environment variable BILLING_ENABLED is %r. Set it to true or false."
+        % os.environ['BILLING_ENABLED']
+    )
+
 # Application definition
 
 INSTALLED_APPS = [
@@ -113,10 +132,14 @@ INSTALLED_APPS = [
     'frontendv2.apps.FrontendConfig',
     'apiv1.apps.Apiv1Config',
     'demo.apps.DemoConfig',
-
-    'djstripe',
-    'billing.apps.BillingConfig',
 ]
+
+if BILLING_ENABLED:
+    INSTALLED_APPS += [
+        'djstripe',
+        'billing.apps.BillingConfig',
+    ]
+    DJSTRIPE_WEBHOOK_EVENT_CALLBACK = "billing.callbacks.stripe_event_callback"
 
 CORM_PLUGINS = [
     "corm.plugins.discord.DiscordPlugin",
@@ -250,5 +273,3 @@ GITHUB_CLIENT_SECRET = os.environ.get('GITHUB_CLIENT_SECRET')
 GITHUB_SCOPE = "read:org,public_repo"
 
 TOTD_EXCLUDE_NS = ['admin']
-
-DJSTRIPE_WEBHOOK_EVENT_CALLBACK = "billing.callbacks.stripe_event_callback"

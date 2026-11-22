@@ -13,6 +13,7 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
+from django.apps import apps
 from django.contrib import admin
 from django.urls import path, include
 from django.conf.urls.static import static
@@ -28,9 +29,11 @@ urlpatterns = [
     path('', include('frontendv2.urls')),
 
     path('inbox/notifications/', include(notifications.urls, namespace='notifications')),
-    path('billing/', include('billing.urls')),
     path('demo/', include('demo.urls')),
 ] 
+
+if apps.is_installed('billing'):
+    urlpatterns += path('billing/', include('billing.urls')),
 
 for module, plugin in ConnectionManager.CONNECTOR_PLUGINS.items():
     plugin_name = module.rsplit(".", maxsplit=1)[-1]

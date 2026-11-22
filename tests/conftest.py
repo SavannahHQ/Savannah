@@ -1,6 +1,9 @@
 import datetime
 import http.server
 import io
+import os
+import subprocess  # nosec B404
+import sys
 import threading
 import types
 
@@ -8,6 +11,8 @@ import pytest
 import requests
 from urllib3.response import HTTPResponse
 
+from django.apps import apps
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.management import call_command
@@ -38,6 +43,19 @@ from corm.models import (
 )
 
 PASSWORD = "correct-horse-battery-staple"  # nosec B105
+
+
+def pytest_collection_modifyitems(items):
+    """Skip the tests marked for the billing mode this run is not in."""
+    billing = apps.is_installed("billing")
+    skipped = "billing_off" if billing else "billing_on"
+    for item in items:
+        if skipped in item.keywords:
+            item.add_marker(
+                pytest.mark.skip(
+                    reason=f"BILLING_ENABLED is {'on' if billing else 'off'}"
+                )
+            )
 
 
 def create_community(*, owner, name, api_key):
@@ -226,6 +244,28 @@ def create_community(*, owner, name, api_key):
     )
 
 
+def run_python(*arguments, **environment):
+    """Run Python the way an administrator would: in a process of its own.
+
+    The given environment variables are set on top of the suite's. One given as None
+    is not set at all.
+    """
+    environment = {
+        **os.environ,
+        "DJANGO_SETTINGS_MODULE": "savannah.test_settings",
+        **environment,
+    }
+    return subprocess.run(  # nosec B603
+        [sys.executable, *arguments],
+        cwd=settings.BASE_DIR,
+        env={name: value for name, value in environment.items() if value is not None},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+
+
 @pytest.fixture(autouse=True)
 def media_root(settings, tmp_path):
     settings.MEDIA_ROOT = str(tmp_path)
@@ -324,11 +364,16 @@ def web(monkeypatch):
 
 @pytest.fixture
 def acme(db):
-    """A tenant with no plan limits, because it is a demonstration community."""
+    """A tenant with no plan limits.
+
+    With billing on it is a demonstration community. With billing off it is active,
+    like every other community, and has no limits because no community has any.
+    """
     owner = User.objects.create_user("olivia", "olivia@example.com", PASSWORD)
     tenant = create_community(owner=owner, name="Acme", api_key="acme-api-token")
-    tenant.community.status = Community.DEMO
-    tenant.community.save(update_fields=("status",))
+    if apps.is_installed("billing"):
+        tenant.community.status = Community.DEMO
+        tenant.community.save(update_fields=("status",))
     return tenant
 
 
