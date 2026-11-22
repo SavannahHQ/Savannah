@@ -1,5 +1,6 @@
 import datetime, pytz
 import uuid
+from django.apps import apps
 from django.db import models
 from django.db.models import F, Q, Count, Max, QuerySet
 from django.contrib.auth.models import User, Group
@@ -183,6 +184,12 @@ class DevelopmentManagement(DemoManagement):
     def name(self):
         return "Development Testing"
 
+class UnlimitedManagement(DemoManagement):
+    """What every community gets when billing is off."""
+    @property
+    def name(self):
+        return "Unlimited"
+
 class Community(models.Model):
     SETUP = 0
     ACTIVE = 1
@@ -243,6 +250,8 @@ class Community(models.Model):
 
     @property
     def management(self):
+        if not apps.is_installed('billing'):
+            return UnlimitedManagement(community=self)
         try:
             return self._management
         except:
