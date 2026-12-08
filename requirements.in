@@ -6,7 +6,7 @@
 # Do not edit requirements.txt by hand.
 
 # Django and the apps in INSTALLED_APPS
-Django==3.1.14
+Django==3.2.25
 djangorestframework==3.11.1
 django-crispy-forms==1.9.1
 django-imagekit==4.0.2
@@ -58,7 +58,8 @@ scikit-learn==1.0.2
 
 # Not imported by Savannah: these come in through the packages above and are kept at
 # the versions already in use until the packages that need them are upgraded.
-asgiref==3.2.10
+# Django 3.2 needs asgiref 3.3.2 or later; 3.3.4 is the last fix in that series.
+asgiref==3.3.4
 django-appconf==1.0.4
 django-model-utils==4.0.0
 swapper==1.1.2.post1
