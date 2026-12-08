@@ -215,6 +215,11 @@ DATABASES = {
     }
 }
 
+# Every table was created with 32-bit integer ids, which is what Django used before 3.2.
+# Keep them for Savannah's apps and for the third-party apps that do not choose for
+# themselves, so that no migration is needed to change the type of existing ids.
+DEFAULT_AUTO_FIELD = 'django.db.models.AutoField'
+
 
 # Password validation
 # https://docs.djangoproject.com/en/3.0/ref/settings/#auth-password-validators
