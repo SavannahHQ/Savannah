@@ -1,4 +1,4 @@
 from django.dispatch import Signal
 
-hook_event = Signal(providing_args=['community', 'event', 'payload'])
-
+# Sent with the keyword arguments community, event and payload.
+hook_event = Signal()
