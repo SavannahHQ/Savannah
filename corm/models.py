@@ -7,7 +7,7 @@ from django.contrib.auth.models import User, Group
 from django.contrib import messages
 from django.shortcuts import redirect, get_object_or_404, reverse
 from django.conf import settings
-from django.utils.translation import ugettext_lazy as _
+from django.utils.translation import gettext_lazy as _
 from django.contrib.messages.constants import DEFAULT_TAGS, WARNING
 from django.utils.safestring import mark_safe
 from jsonfield.fields import JSONField
