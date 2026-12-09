@@ -171,6 +171,9 @@ class RssImporter(PluginImporter):
         author_node = item.find('{http://purl.org/dc/elements/1.1/}creator')
         if author_node is None:
             author_node = item.find('author')
+        if author_node is None:
+            # Podcast feeds name the host here rather than in dc:creator or author.
+            author_node = item.find('{http://www.itunes.com/dtds/podcast-1.0.dtd}author')
         if author_node is None or not hasattr(author_node, 'text'):
             return
         author_name = author_node.text

@@ -46,6 +46,32 @@ RELEASE_FEED = """<?xml version="1.0" encoding="UTF-8"?>
 </rss>
 """.encode()
 
+PODCAST_FEED = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>The Community Podcast</title>
+    <link>https://podcast.example.com</link>
+    <description>Conversations with the community</description>
+    <itunes:author>The Community Podcast</itunes:author>
+    <item>
+      <title>Episode 12: Getting started</title>
+      <link>https://podcast.example.com/12</link>
+      <itunes:author>Grace Hopper</itunes:author>
+      <pubDate>Wed, 04 Nov 2026 08:00:00 +0000</pubDate>
+      <description>How to make a first contribution.</description>
+    </item>
+    <item>
+      <title>Episode 13: Guest host</title>
+      <link>https://podcast.example.com/13</link>
+      <dc:creator>Alan Turing</dc:creator>
+      <itunes:author>Grace Hopper</itunes:author>
+      <pubDate>Thu, 05 Nov 2026 08:00:00 +0000</pubDate>
+      <description>A guest takes over.</description>
+    </item>
+  </channel>
+</rss>
+""".encode()
+
 MEETUP_CALENDAR = b"""BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//Example//Community Calendar//EN
@@ -99,6 +125,23 @@ def test_rss_import_keeps_a_lone_emoji_in_an_english_feed(acme, web):
     RssImporter(channel.source).run()
 
     assert Contribution.objects.get(channel=channel).title == "Launch day 🚀"
+
+
+def test_rss_import_credits_a_podcast_episode_to_its_itunes_author(acme, web):
+    """Podcast feeds name the host in itunes:author; dc:creator still comes first when both are given."""
+    web.responses[("GET", FEED_URL)] = ("application/rss+xml", PODCAST_FEED)
+    channel = add_channel(acme.community, connector="corm.plugins.rss", url=FEED_URL)
+
+    RssImporter(channel.source).run()
+
+    authors = {
+        episode.title: episode.author.name
+        for episode in Contribution.objects.filter(channel=channel)
+    }
+    assert authors == {
+        "Episode 12: Getting started": "Grace Hopper",
+        "Episode 13: Guest host": "Alan Turing",
+    }
 
 
 def test_ical_import_records_the_event_with_its_attendees(acme, web):
