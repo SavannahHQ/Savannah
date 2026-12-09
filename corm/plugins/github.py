@@ -20,9 +20,9 @@ GITHUB_ISSUES_URL = 'https://api.github.com/repos/%(owner)s/%(repo)s/issues?stat
 GITHUB_REVIEWS_URL = 'https://api.github.com/repos/%(owner)s/%(repo)s/pulls/%(number)s/reviews?per_page=100&page=%(page)s'
 GITHUB_REPOS_URL = 'https://api.github.com/orgs/%(owner)s/repos?sort=pushed&direction=desc&page=%(page)s'
 GITHUB_TIMESTAMP = '%Y-%m-%dT%H:%M:%SZ'
-# Reviews that count as review work. PENDING reviews are unsubmitted drafts (no
-# submitted_at, visible only to their author). A DISMISSED review was submitted and
-# later dismissed, often automatically when new commits arrive, so it still counts.
+# Review states that count as review work. PENDING reviews are unsubmitted drafts
+# (no submitted_at, visible only to their author). A DISMISSED review was submitted
+# and later dismissed, often automatically when new commits arrive, so it counts.
 GITHUB_REVIEW_STATES = {'APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'}
 
 AUTHORIZATION_BASE_URL = 'https://github.com/login/oauth/authorize'
@@ -219,7 +219,9 @@ class GithubImporter(PluginImporter):
         }
         self.TIMESTAMP_FORMAT = GITHUB_TIMESTAMP
         self.PR_CONTRIBUTION, created = ContributionType.objects.get_or_create(community=source.community, source=source, name="Pull Request")
-        self.REVIEW_CONTRIBUTION, created = ContributionType.objects.get_or_create(community=source.community, source=source, name="Code Review")
+        self.REVIEW_CONTRIBUTION, _ = ContributionType.objects.get_or_create(
+            community=source.community, source=source, name="Code Review"
+        )
         feedback, created = ContributionType.objects.get_or_create(
             community=source.community,
             source_id=source.id,
@@ -307,7 +309,11 @@ class GithubImporter(PluginImporter):
                         convo.contribution = contrib
                         convo.save()
 
-                        participants.update(self.import_reviews(channel, owner, repo, issue, from_date, full_import))
+                        participants.update(
+                            self.import_reviews(
+                                channel, owner, repo, issue, from_date, full_import
+                            )
+                        )
 
                     participants.add(member)
 
@@ -372,39 +378,85 @@ class GithubImporter(PluginImporter):
             break
 
     def import_reviews(self, channel, owner, repo, pull, from_date, full_import):
-        """Record each submitted review of a pull request as a Code Review contribution.
+        """Credit each person who reviewed a pull request with one Code Review.
 
-        Returns the members who reviewed it. An incremental import skips reviews
-        submitted before from_date, which earlier imports have recorded already; a
-        full import takes every review, so it can backfill history.
+        A reviewer's contribution is dated by their earliest submitted review of the
+        pull request and links to it; later reviews and thread replies add nothing.
+        Authors reviewing their own pull request, bots and deleted accounts are not
+        credited. An incremental import leaves reviewers credited by an earlier
+        import alone, apart from keeping the title in step with the pull request.
+        Returns the members credited.
         """
-        reviewers = set()
-        author_login = pull['user']['login'].lower()
-        title = ('Reviewed: %s' % pull['title'])[:255]
+        author_login = pull["user"]["login"].lower()
+        earliest = {}
         page = 1
         while page:
-            resp = self.api_call(GITHUB_REVIEWS_URL % {'owner': owner, 'repo': repo, 'number': pull['number'], 'page': page})
+            resp = self.api_call(
+                GITHUB_REVIEWS_URL
+                % {"owner": owner, "repo": repo, "number": pull["number"], "page": page}
+            )
             if resp.status_code != 200:
-                if self.verbosity >= 1:
-                    print("Error fetching reviews for %s, API returned %s" % (pull['html_url'], resp.status_code))
-                break
+                raise RuntimeError(
+                    "Error reading reviews from Github, API returned %s"
+                    % resp.status_code
+                )
             for review in resp.json():
-                reviewer = review.get('user')
-                if review.get('state') not in GITHUB_REVIEW_STATES or not review.get('submitted_at') or not reviewer:
+                reviewer = review.get("user")
+                if (
+                    review.get("state") not in GITHUB_REVIEW_STATES
+                    or not review.get("submitted_at")
+                    or not reviewer
+                    or reviewer.get("type") == "Bot"
+                    or reviewer["login"].lower().endswith("[bot]")
+                    or reviewer["login"].lower() == author_login
+                ):
                     continue
-                if reviewer['login'].lower() == author_login:
-                    continue
-                tstamp = datetime.datetime.strptime(review['submitted_at'], GITHUB_TIMESTAMP)
-                if tstamp < from_date and not full_import:
-                    continue
-                member = self.make_member('github.com/%s' % reviewer['login'], channel=channel, detail=reviewer['login'], tstamp=tstamp, name=reviewer['login'], speaker=True)
-                contrib, created = Contribution.objects.update_or_create(origin_id=review['html_url'], community=self.community, source=self.source, defaults={'contribution_type':self.REVIEW_CONTRIBUTION, 'channel':channel, 'author':member, 'timestamp':tstamp, 'title':title, 'location':review['html_url']})
-                if channel.tag:
-                    contrib.tags.add(channel.tag)
-                contrib.update_activity()
-                reviewers.add(member)
-            if 'link' in resp.headers and 'rel="next"' in resp.headers['link']:
+                tstamp = self.strptime(review["submitted_at"])
+                login = reviewer["login"].lower()
+                if login not in earliest or tstamp < earliest[login][0]:
+                    earliest[login] = (tstamp, reviewer["login"], review["html_url"])
+            if "link" in resp.headers and 'rel="next"' in resp.headers["link"]:
                 page += 1
             else:
                 page = None
+
+        title = ("Reviewed: %s" % pull["title"])[:255]
+        reviewers = set()
+        for login, (tstamp, detail, location) in earliest.items():
+            origin_id = "%s#review-%s" % (pull["html_url"], login)
+            if tstamp < from_date and not full_import:
+                existing = Contribution.objects.filter(
+                    origin_id=origin_id, community=self.community, source=self.source
+                ).first()
+                if existing is not None:
+                    if existing.title != title:
+                        existing.title = title
+                        existing.save(update_fields=["title"])
+                        existing.update_activity()
+                    continue
+            member = self.make_member(
+                "github.com/%s" % detail,
+                channel=channel,
+                detail=detail,
+                tstamp=tstamp,
+                name=detail,
+                speaker=True,
+            )
+            contrib, _ = Contribution.objects.update_or_create(
+                origin_id=origin_id,
+                community=self.community,
+                source=self.source,
+                defaults={
+                    "contribution_type": self.REVIEW_CONTRIBUTION,
+                    "channel": channel,
+                    "author": member,
+                    "timestamp": tstamp,
+                    "title": title,
+                    "location": location,
+                },
+            )
+            if channel.tag:
+                contrib.tags.add(channel.tag)
+            contrib.update_activity()
+            reviewers.add(member)
         return reviewers

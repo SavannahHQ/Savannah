@@ -1,4 +1,9 @@
-"""Pull request reviews imported from GitHub become Code Review contributions."""
+"""Pull request reviews imported from GitHub become Code Review contributions.
+
+Each person who reviews a pull request is credited once for it, however many
+reviews or replies they leave on it.
+"""
+
 import datetime
 import io
 import json
@@ -37,7 +42,7 @@ def user(login, kind="User"):
 def review(number, login, state, submitted_at, kind="User"):
     data = {
         "id": number,
-        "user": user(login, kind),
+        "user": user(login, kind) if login else None,
         "body": "",
         "state": state,
         "html_url": f"{PR_URL}#pullrequestreview-{number}",
@@ -69,19 +74,22 @@ def web(monkeypatch):
     """GitHub's API, answered here so no request reaches the network.
 
     Like the suite's `web` fixture, but a key may keep its query string (matched
-    first, so pages of a listing can differ) and a third item adds response headers.
+    first, so pages of a listing can differ), a third item adds response headers,
+    and `statuses` maps a key to the status code to answer it with (200 if absent).
     """
-    service = types.SimpleNamespace(responses={}, requests=[], unexpected=[])
+    service = types.SimpleNamespace(
+        responses={}, statuses={}, requests=[], unexpected=[]
+    )
 
     def send(adapter, request, **kwargs):
         service.requests.append(request)
-        response = service.responses.get(
-            (request.method, request.url)
-        ) or service.responses.get((request.method, request.url.partition("?")[0]))
-        if response is None:
+        key = (request.method, request.url)
+        if key not in service.responses:
+            key = (request.method, request.url.partition("?")[0])
+        if key not in service.responses:
             service.unexpected.append(f"{request.method} {request.url}")
             raise AssertionError(f"Unexpected request: {request.method} {request.url}")
-        content_type, body, *extra = response
+        content_type, body, *extra = service.responses[key]
         raw = HTTPResponse(
             body=io.BytesIO(body),
             headers={
@@ -89,7 +97,7 @@ def web(monkeypatch):
                 "Content-Type": content_type,
                 "Content-Length": str(len(body)),
             },
-            status=200,
+            status=service.statuses.get(key, 200),
             preload_content=False,
         )
         return adapter.build_response(request, raw)
@@ -100,8 +108,9 @@ def web(monkeypatch):
 
 
 @pytest.fixture
-def github(acme, web):
+def github(acme, web, monkeypatch):
     """A GitHub source with one repository, and GitHub answering for its people."""
+    monkeypatch.setattr("corm.plugins.sleep", lambda seconds: None)
     source = Source.objects.create(
         community=acme.community,
         connector="corm.plugins.github",
@@ -113,7 +122,7 @@ def github(acme, web):
     channel = Channel.objects.create(
         source=source, name="widgets", origin_id="https://github.com/acme/widgets"
     )
-    for login in ("ada", "grace", "alan", "dependabot%5Bbot%5D"):
+    for login in ("ada", "grace", "alan"):
         web.responses[("GET", f"{API}/users/{login}")] = as_json(
             {"login": login, "name": None, "email": None, "avatar_url": None}
         )
@@ -136,25 +145,40 @@ def reviewers(channel):
     return sorted(code_reviews(channel).values_list("author__name", flat=True))
 
 
-def test_each_submitted_review_is_credited_to_its_reviewer(github, web):
+def run_import(channel, *, full=False):
+    importer = GithubImporter(channel.source)
+    importer.full_import = full
+    importer.run()
+    channel.refresh_from_db()
+
+
+def make_incremental(channel, since):
+    channel.first_import = ago(30)
+    channel.last_import = since
+    channel.save()
+
+
+def user_lookups(web, login):
+    return [r for r in web.requests if r.url == f"{API}/users/{login}"]
+
+
+def test_each_reviewer_is_credited_once_for_the_pull_request(github, web):
     github.tag = Tag.objects.create(community=github.source.community, name="widgets")
     github.save()
     web.responses[reviews_page(1)] = as_json(
         [
             review(1, "grace", "APPROVED", ago(2)),
             review(2, "alan", "CHANGES_REQUESTED", ago(2)),
-            review(3, "dependabot[bot]", "COMMENTED", ago(2), kind="Bot"),
-            review(4, "alan", "DISMISSED", ago(2)),
+            review(3, "alan", "DISMISSED", ago(1)),
         ]
     )
 
-    GithubImporter(github.source).run()
+    run_import(github)
 
-    github.refresh_from_db()
     assert github.import_failed_message is None
-    assert reviewers(github) == ["alan", "alan", "dependabot[bot]", "grace"]
+    assert reviewers(github) == ["alan", "grace"]
     approval = code_reviews(github).get(author__name="grace")
-    assert approval.origin_id == f"{PR_URL}#pullrequestreview-1"
+    assert approval.origin_id == f"{PR_URL}#review-grace"
     assert approval.location == f"{PR_URL}#pullrequestreview-1"
     assert approval.title == "Reviewed: Add <b>widgets</b> & gadgets"
     assert approval.timestamp == ago(2)
@@ -163,20 +187,89 @@ def test_each_submitted_review_is_credited_to_its_reviewer(github, web):
     assert approval.activity.member == approval.author
     assert list(approval.tags.values_list("name", flat=True)) == ["widgets"]
     assert list(approval.activity.tags.values_list("name", flat=True)) == ["widgets"]
-    pull = Contribution.objects.get(channel=github, contribution_type__name="Pull Request")
+    pull = Contribution.objects.get(
+        channel=github, contribution_type__name="Pull Request"
+    )
     assert pull.author.name == "ada"
     assert set(
         Participant.objects.filter(conversation=pull.conversation).values_list(
             "member__name", flat=True
         )
-    ) == {"ada", "grace", "alan", "dependabot[bot]"}
+    ) == {"ada", "grace", "alan"}
 
 
-def test_reviews_not_yet_submitted_are_not_credited(github, web):
-    web.responses[reviews_page(1)] = as_json([review(1, "grace", "PENDING", None)])
+def test_replies_in_a_review_thread_do_not_add_reviews(github, web):
+    """A review and five replies to it, each a COMMENTED review, count once."""
+    web.responses[reviews_page(1)] = as_json(
+        [review(1, "grace", "COMMENTED", ago(2))]
+        + [review(n, "grace", "COMMENTED", ago(1)) for n in range(2, 7)]
+    )
 
-    GithubImporter(github.source).run()
+    run_import(github)
 
+    (contribution,) = code_reviews(github)
+    assert contribution.author.name == "grace"
+    assert contribution.timestamp == ago(2)
+    assert contribution.location == f"{PR_URL}#pullrequestreview-1"
+
+
+def test_the_earliest_review_is_credited_whatever_order_they_arrive_in(github, web):
+    web.responses[reviews_page(1)] = as_json(
+        [
+            review(5, "grace", "APPROVED", ago(1)),
+            review(4, "grace", "COMMENTED", ago(2)),
+        ]
+    )
+
+    run_import(github)
+
+    (contribution,) = code_reviews(github)
+    assert contribution.timestamp == ago(2)
+    assert contribution.location == f"{PR_URL}#pullrequestreview-4"
+
+
+def test_a_review_dismissed_since_the_last_import_is_still_one_review(github, web):
+    web.responses[reviews_page(1)] = as_json([review(1, "grace", "APPROVED", ago(2))])
+    run_import(github)
+    web.responses[reviews_page(1)] = as_json([review(1, "grace", "DISMISSED", ago(2))])
+
+    run_import(github, full=True)
+
+    assert reviewers(github) == ["grace"]
+
+
+@pytest.mark.parametrize("state", ["PENDING", "FOO"])
+def test_reviews_that_are_not_submitted_reviews_are_not_credited(github, web, state):
+    submitted = None if state == "PENDING" else ago(2)
+    web.responses[reviews_page(1)] = as_json([review(1, "grace", state, submitted)])
+
+    run_import(github)
+
+    assert github.import_failed_message is None
+    assert not code_reviews(github).exists()
+
+
+def test_reviews_by_deleted_accounts_are_skipped(github, web):
+    web.responses[reviews_page(1)] = as_json([review(1, None, "APPROVED", ago(2))])
+
+    run_import(github)
+
+    assert github.import_failed_message is None
+    assert not code_reviews(github).exists()
+
+
+def test_bots_are_not_credited_with_reviews(github, web):
+    web.responses[reviews_page(1)] = as_json(
+        [
+            review(1, "dependabot[bot]", "COMMENTED", ago(2), kind="Bot"),
+            review(2, "renovate[bot]", "APPROVED", ago(2)),
+            review(3, "copilot", "COMMENTED", ago(2), kind="Bot"),
+        ]
+    )
+
+    run_import(github)
+
+    assert github.import_failed_message is None
     assert not code_reviews(github).exists()
 
 
@@ -185,60 +278,114 @@ def test_authors_reviewing_their_own_pull_request_are_not_credited(github, web):
         [review(1, "ada", "COMMENTED", ago(2)), review(2, "ADA", "COMMENTED", ago(2))]
     )
 
-    GithubImporter(github.source).run()
+    run_import(github)
 
     assert not code_reviews(github).exists()
 
 
-def test_importing_again_does_not_duplicate_reviews(github, web, monkeypatch):
-    monkeypatch.setattr("corm.plugins.sleep", lambda seconds: None)
+def test_importing_again_does_not_duplicate_reviews(github, web):
     web.responses[reviews_page(1)] = as_json([review(1, "grace", "APPROVED", ago(2))])
 
-    GithubImporter(github.source).run()
-    importer = GithubImporter(github.source)
-    importer.full_import = True
-    importer.run()
+    run_import(github)
+    run_import(github, full=True)
 
     assert reviewers(github) == ["grace"]
 
 
 def test_every_page_of_reviews_is_read(github, web):
     web.responses[reviews_page(1)] = (
-        *as_json([review(1, "grace", "APPROVED", ago(2))]),
+        *as_json([review(1, "grace", "APPROVED", ago(1))]),
         {"Link": f'<{REVIEWS_URL}?per_page=100&page=2>; rel="next"'},
     )
-    web.responses[reviews_page(2)] = as_json([review(2, "alan", "APPROVED", ago(2))])
-
-    GithubImporter(github.source).run()
-
-    assert reviewers(github) == ["alan", "grace"]
-
-
-def test_incremental_import_skips_reviews_from_before_the_last_import(github, web):
-    github.first_import = ago(30)
-    github.last_import = ago(2)
-    github.save()
-    web.responses[reviews_page(1)] = as_json(
-        [
-            review(1, "grace", "APPROVED", ago(5)),
-            review(2, "alan", "APPROVED", ago(1)),
-        ]
+    web.responses[reviews_page(2)] = as_json(
+        [review(2, "alan", "APPROVED", ago(2)), review(3, "grace", "APPROVED", ago(2))]
     )
 
-    GithubImporter(github.source).run()
+    run_import(github)
+
+    assert reviewers(github) == ["alan", "grace"]
+    assert code_reviews(github).get(author__name="grace").timestamp == ago(2)
+
+
+@pytest.mark.parametrize("page", [1, 2])
+def test_a_failed_reviews_request_fails_the_channel_import(github, web, page):
+    """The next import then starts from the same date, so no review is lost."""
+    make_incremental(github, ago(2))
+    web.responses[reviews_page(1)] = (
+        *as_json([review(1, "grace", "APPROVED", ago(1))]),
+        {"Link": f'<{REVIEWS_URL}?per_page=100&page=2>; rel="next"'},
+    )
+    web.responses[reviews_page(2)] = as_json(
+        {"message": "Server Error with secret detail"}
+    )
+    web.statuses[reviews_page(page)] = 502
+
+    run_import(github)
+
+    assert github.import_failed_message == (
+        "Error reading reviews from Github, API returned 502"
+    )
+    assert github.import_failed_attempts == 1
+    assert github.last_import == ago(2)
+
+
+def test_incremental_import_credits_new_reviewers(github, web):
+    make_incremental(github, ago(2))
+    web.responses[reviews_page(1)] = as_json([review(1, "alan", "APPROVED", ago(1))])
+
+    run_import(github)
 
     assert reviewers(github) == ["alan"]
     (issues_request,) = [r for r in web.requests if r.url.startswith(f"{ISSUES_URL}?")]
     assert f"since={ago(2).strftime(STAMP)}" in issues_request.url
 
 
-def test_full_import_backfills_reviews_older_than_the_import_window(
-    github, web, monkeypatch
-):
-    monkeypatch.setattr("corm.plugins.sleep", lambda seconds: None)
-    github.first_import = ago(30)
-    github.last_import = ago(2)
-    github.save()
+def test_incremental_import_leaves_reviewers_already_credited_alone(github, web):
+    """A reviewer credited by an earlier import is not looked up again."""
+    web.responses[reviews_page(1)] = as_json([review(1, "grace", "APPROVED", ago(5))])
+    run_import(github)
+    make_incremental(github, ago(2))
+    web.requests.clear()
+    web.responses[reviews_page(1)] = as_json(
+        [
+            review(1, "grace", "APPROVED", ago(5)),
+            review(2, "grace", "COMMENTED", ago(1)),
+        ]
+    )
+
+    run_import(github)
+
+    (contribution,) = code_reviews(github)
+    assert contribution.timestamp == ago(5)
+    assert not user_lookups(web, "grace")
+
+
+def test_incremental_import_credits_an_earlier_reviewer_not_yet_credited(github, web):
+    """Reviews from before the last import that no import has recorded yet count."""
+    make_incremental(github, ago(2))
+    web.responses[reviews_page(1)] = as_json([review(1, "grace", "APPROVED", ago(5))])
+
+    run_import(github)
+
+    assert reviewers(github) == ["grace"]
+    assert code_reviews(github).get().timestamp == ago(5)
+
+
+def test_a_renamed_pull_request_renames_its_reviews(github, web):
+    web.responses[reviews_page(1)] = as_json([review(1, "grace", "APPROVED", ago(5))])
+    run_import(github)
+    make_incremental(github, ago(2))
+    web.responses[("GET", ISSUES_URL)] = as_json([pull_request(title="Add widgets")])
+
+    run_import(github)
+
+    contribution = code_reviews(github).get()
+    assert contribution.title == "Reviewed: Add widgets"
+    assert contribution.activity.long_description == "Reviewed: Add widgets"
+
+
+def test_full_import_backfills_reviews_older_than_the_import_window(github, web):
+    make_incremental(github, ago(2))
     web.responses[reviews_page(1)] = as_json(
         [
             review(1, "grace", "APPROVED", ago(400)),
@@ -246,9 +393,7 @@ def test_full_import_backfills_reviews_older_than_the_import_window(
         ]
     )
 
-    importer = GithubImporter(github.source)
-    importer.full_import = True
-    importer.run()
+    run_import(github, full=True)
 
     assert reviewers(github) == ["alan", "grace"]
     assert code_reviews(github).get(author__name="grace").timestamp == ago(400)
@@ -259,7 +404,7 @@ def test_issues_that_are_not_pull_requests_have_no_reviews_to_fetch(github, web)
     del issue["pull_request"]
     web.responses[("GET", ISSUES_URL)] = as_json([issue])
 
-    GithubImporter(github.source).run()
+    run_import(github)
 
     assert not code_reviews(github).exists()
     assert not [r for r in web.requests if "/reviews" in r.url]
@@ -269,7 +414,7 @@ def test_a_long_pull_request_title_fits_the_review_title(github, web):
     web.responses[("GET", ISSUES_URL)] = as_json([pull_request(title="x" * 300)])
     web.responses[reviews_page(1)] = as_json([review(1, "grace", "APPROVED", ago(2))])
 
-    GithubImporter(github.source).run()
+    run_import(github)
 
     title = code_reviews(github).get().title
     assert title.startswith("Reviewed: xxx")
