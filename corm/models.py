@@ -428,14 +428,18 @@ class Member(TaggableModel):
 
     def set_company(self, company):
         if company is None:
-            if self.company.is_staff and self.role == Member.STAFF:
-                self.role = Member.COMMUNITY
-            self.tags.remove(company.tag)
+            previous = self.company
+            if previous is not None:
+                if previous.is_staff and self.role == Member.STAFF:
+                    self.role = Member.COMMUNITY
+                if previous.tag is not None:
+                    self.tags.remove(previous.tag)
             self.company = None
         else:
             if company.is_staff and self.role == Member.COMMUNITY:
                 self.role = Member.STAFF
-            self.tags.add(company.tag)
+            if company.tag is not None:
+                self.tags.add(company.tag)
             self.company = company
         self.save()
 
