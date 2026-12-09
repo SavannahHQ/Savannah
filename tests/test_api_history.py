@@ -175,3 +175,87 @@ def test_a_contribution_takes_over_its_conversations_activity(client, acme):
     activity = Activity.objects.get(conversation=message)
     assert activity.contribution == talk
     assert Activity.objects.filter(member=talk.author).count() == 1
+
+
+def test_a_contribution_can_be_sent_again_with_another_conversation(client, acme):
+    """Re-sending a contribution with a different conversation moves it there."""
+    for origin_id in ("msg-44", "msg-45"):
+        response = post(
+            client,
+            acme,
+            "/api/v1/conversation/",
+            {
+                "origin_id": origin_id,
+                "speaker": "hamid",
+                "channel": "webinars",
+                "timestamp": "2025-03-04T10:00:00Z",
+                "content": f"Slides from the March webinar ({origin_id})",
+            },
+        )
+        assert response.status_code == 201
+    for origin_id in ("msg-44", "msg-45"):
+        response = post(
+            client,
+            acme,
+            "/api/v1/contribution/",
+            {
+                "origin_id": "talk-11",
+                "author": "hamid",
+                "contribution_type": "Talk",
+                "channel": "webinars",
+                "timestamp": "2025-03-04T10:00:00Z",
+                "title": "Gave the March webinar",
+                "conversation": origin_id,
+            },
+        )
+        assert response.status_code == 201
+
+    talk = Contribution.objects.get(source=acme.source, origin_id="talk-11")
+    first = Conversation.objects.get(source=acme.source, origin_id="msg-44")
+    second = Conversation.objects.get(source=acme.source, origin_id="msg-45")
+    assert first.contribution is None
+    assert second.contribution == talk
+    activity = Activity.objects.get(contribution=talk)
+    assert activity.conversation == second
+    first_activity = Activity.objects.get(conversation=first)
+    assert first_activity.short_description == "Commented"
+    assert Activity.objects.filter(member=talk.author).count() == 2
+
+
+def test_a_contribution_sent_alone_and_then_with_a_conversation(client, acme):
+    """A contribution that already has an activity of its own keeps just that one."""
+    response = post(
+        client,
+        acme,
+        "/api/v1/conversation/",
+        {
+            "origin_id": "msg-46",
+            "speaker": "hamid",
+            "channel": "webinars",
+            "timestamp": "2025-03-04T10:00:00Z",
+            "content": "Slides from the March webinar",
+        },
+    )
+    assert response.status_code == 201
+    contribution = {
+        "origin_id": "talk-12",
+        "author": "hamid",
+        "contribution_type": "Talk",
+        "channel": "webinars",
+        "timestamp": "2025-03-04T10:00:00Z",
+        "title": "Gave the March webinar",
+    }
+    response = post(client, acme, "/api/v1/contribution/", contribution)
+    assert response.status_code == 201
+
+    response = post(
+        client,
+        acme,
+        "/api/v1/contribution/",
+        {**contribution, "conversation": "msg-46"},
+    )
+
+    assert response.status_code == 201
+    talk = Contribution.objects.get(source=acme.source, origin_id="talk-12")
+    assert talk.conversation.origin_id == "msg-46"
+    assert Activity.objects.filter(contribution=talk).count() == 1

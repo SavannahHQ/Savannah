@@ -3,9 +3,9 @@ import hashlib
 from collections import OrderedDict
 from rest_framework import serializers
 
-from corm.models import Channel, Member, Contact, Conversation, Contribution, ContributionType, Tag
+from corm.models import Activity, Channel, Member, Contact, Conversation, Contribution, ContributionType, Tag
 from corm.plugins import PluginImporter
-from django.db import models
+from django.db import models, transaction
 
 from frontendv2.views.tags import random_tag_color
 
@@ -290,6 +290,7 @@ class ContributionSerializer(serializers.Serializer):
     conversation = ImportedModelRelatedField(Conversation, source_from='channel', required=False, allow_null=True)
     tags = TagsField(required=False)
 
+    @transaction.atomic
     def save(self, source):
         # Get or create speaker Member and Contact
         importer = PluginImporter(source)
@@ -347,13 +348,24 @@ class ContributionSerializer(serializers.Serializer):
                 })
                 contrib.tags.add(tag)
 
-        # The link is held on the conversation, so it is saved there
+        from_activity = None
         if conversation is not None:
+            # A contribution belongs to one conversation: one it was sent with before
+            # lets go of it, and its activity is a comment again
+            for previous in Conversation.objects.filter(contribution=contrib).exclude(pk=conversation.pk):
+                Activity.objects.filter(conversation=previous, contribution=contrib).update(contribution=None, icon_name='fas fa-comments', short_description='Commented')
+                previous.contribution = None
+                previous.save(update_fields=['contribution'])
+                previous.update_activity()
+            # The link is held on the conversation, so it is saved there
             conversation.contribution = contrib
             conversation.save(update_fields=['contribution'])
-
-        # As the importers do, taking over the conversation's activity when it has one
-        contrib.update_activity(getattr(conversation, 'activity', None))
+            # As the importers do, take over the conversation's activity, unless the
+            # contribution already has an activity of its own
+            from_activity = getattr(conversation, 'activity', None)
+            if from_activity is not None and Activity.objects.filter(contribution=contrib).exclude(pk=from_activity.pk).exists():
+                from_activity = None
+        contrib.update_activity(from_activity)
 
         update_channel(channel)
         return contrib
