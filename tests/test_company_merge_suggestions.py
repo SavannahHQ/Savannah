@@ -3,6 +3,7 @@ import datetime
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.contrib.messages import get_messages
 from django.core.management import call_command
 from django.test import Client
 from django.urls import reverse
@@ -23,8 +24,6 @@ pytestmark = pytest.mark.django_db
 
 # Signing in, the menus and the suggestions themselves.
 QUERIES_FOR_THE_PAGE = 23
-
-ALREADY_DEALT_WITH = "already been accepted or rejected"
 
 
 def company(fixture, name, *domains, website=None, members=0):
@@ -48,6 +47,11 @@ def company(fixture, name, *domains, website=None, members=0):
 def suggest(fixture):
     call_command("make_suggestions", community_id=fixture.community.id)
     return SuggestCompanyMerge.objects.filter(community=fixture.community)
+
+
+def messages(response):
+    """The messages a response left for the next page, as plain text."""
+    return [str(message) for message in get_messages(response.wsgi_request)]
 
 
 def pairs(suggestions):
@@ -612,23 +616,21 @@ def test_a_post_without_a_csrf_token_is_refused(acme, pending):
 
 
 def test_rejecting_a_suggestion(acme, pending, owner_client):
-    response = owner_client.post(page(acme), {"reject": pending.id}, follow=True)
+    response = owner_client.post(page(acme), {"reject": pending.id})
 
     pending.refresh_from_db()
     assert pending.status == Suggestion.REJECTED
     assert pending.actioned_by == acme.owner
-    assert "you won't see it again" in response.content.decode()
+    assert messages(response) == ["Suggestion rejected, you won't see it again"]
 
 
 def test_accepting_selected_suggestions(acme, pending, owner_client):
     kept = pending.destination_company
-    response = owner_client.post(
-        page(acme), {"accept": "1", "selected": [pending.id]}, follow=True
-    )
+    response = owner_client.post(page(acme), {"accept": "1", "selected": [pending.id]})
 
     assert not Company.objects.filter(id=pending.source_company_id).exists()
     assert kept.member_set.count() == 3
-    assert "<b>1</b> Company has been merged" in response.content.decode()
+    assert messages(response) == ["<b>1</b> Company has been merged"]
 
 
 def test_a_batch_skips_a_suggestion_an_earlier_merge_removed(acme, owner_client):
@@ -645,15 +647,14 @@ def test_a_batch_skips_a_suggestion_an_earlier_merge_removed(acme, owner_client)
     response = owner_client.post(
         page(acme),
         {"accept": "1", "selected": [second_into_third.id, first_into_second.id]},
-        follow=True,
     )
 
-    assert response.status_code == 200
+    assert response["Location"] == page(acme)
     assert not Company.objects.filter(id=second.id).exists()
     assert third.member_set.count() == 5
     assert Company.objects.filter(id=first.id).exists()
     assert not SuggestCompanyMerge.objects.filter(id=first_into_second.id).exists()
-    assert "<b>1</b> Company has been merged" in response.content.decode()
+    assert messages(response) == ["<b>1</b> Company has been merged"]
 
 
 @pytest.mark.parametrize("malformed", ["abc", str(2**63)])
@@ -671,12 +672,12 @@ def test_a_batch_with_a_malformed_id_changes_nothing(
 def test_a_rejected_suggestion_cannot_be_accepted(acme, pending, owner_client):
     pending.reject(acme.owner)
 
-    response = owner_client.post(
-        page(acme), {"accept": "1", "selected": [pending.id]}, follow=True
-    )
+    response = owner_client.post(page(acme), {"accept": "1", "selected": [pending.id]})
 
-    assert response.redirect_chain == [(page(acme), 302)]
-    assert ALREADY_DEALT_WITH in response.content.decode()
+    assert response["Location"] == page(acme)
+    assert messages(response) == [
+        "Those suggestions have already been accepted or rejected"
+    ]
     pending.refresh_from_db()
     assert pending.status == Suggestion.REJECTED
     assert Company.objects.filter(id=pending.source_company_id).exists()
@@ -688,10 +689,13 @@ def test_accepting_the_same_batch_twice_says_it_was_dealt_with(
     form = {"accept": "1", "selected": [pending.id]}
     owner_client.post(page(acme), form)
 
-    response = owner_client.post(page(acme), form, follow=True)
+    response = owner_client.post(page(acme), form)
 
-    assert response.redirect_chain == [(page(acme), 302)]
-    assert ALREADY_DEALT_WITH in response.content.decode()
+    assert response["Location"] == page(acme)
+    # The last message is the one about the second submission.
+    assert messages(response)[-1] == (
+        "Those suggestions have already been accepted or rejected"
+    )
     assert pending.destination_company.member_set.count() == 3
 
 
@@ -700,10 +704,12 @@ def test_rejecting_a_suggestion_twice_says_it_was_dealt_with(
 ):
     owner_client.post(page(acme), {"reject": pending.id})
 
-    response = owner_client.post(page(acme), {"reject": pending.id}, follow=True)
+    response = owner_client.post(page(acme), {"reject": pending.id})
 
-    assert response.redirect_chain == [(page(acme), 302)]
-    assert ALREADY_DEALT_WITH in response.content.decode()
+    assert response["Location"] == page(acme)
+    assert messages(response)[-1] == (
+        "That suggestion has already been accepted or rejected"
+    )
     pending.refresh_from_db()
     assert pending.status == Suggestion.REJECTED
 
@@ -715,9 +721,9 @@ def test_rejecting_a_malformed_id_is_not_found(acme, pending, owner_client):
 
 
 def test_accepting_nothing_says_so(acme, pending, owner_client):
-    response = owner_client.post(page(acme), {"accept": "1"}, follow=True)
+    response = owner_client.post(page(acme), {"accept": "1"})
 
-    assert "You haven't selected" in response.content.decode()
+    assert messages(response) == ["You haven't selected any merge suggestions"]
     assert unchanged(pending)
 
 
