@@ -93,12 +93,14 @@ class Command(BaseCommand):
             for record in reader:
                 if self.verbosity >= 3:
                     print("Line: %s"%record)
+                # A row shorter than the header has blank cells at the end, and a blank
+                # cell means the file has no value there, not an empty one
+                record = record + [''] * (len(headers) - len(record))
                 member = Member(community=upload.community, first_seen=datetime.datetime.utcnow())
-                if upload.source and origin_id_column is not None:
+                if upload.source and origin_id_column is not None and record[origin_id_column].strip():
                     member = self.get_member_by_origin(upload.source, record[origin_id_column])
                 managed_fields = {}
                 for c, field in upload.mapping.items():
-                    # A blank cell means the file has no value there, not an empty one
                     if field and record[columns[c]].strip():
                         if self.verbosity >= 3:
                             print("%s = %s" % (field, record[columns[c]]))
@@ -179,7 +181,7 @@ class Command(BaseCommand):
     def process_tags_field(self, member, value):
         if not member.id:
             member.save()
-        tag_names = [t.strip() for t in value.split(',')]
+        tag_names = [t.strip() for t in value.split(',') if t.strip()]
         for t in tag_names:
             tag, created = Tag.objects.get_or_create(community=member.community, name=t, defaults={'color': random_tag_color()})
             member.tags.add(tag)
