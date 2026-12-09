@@ -1,7 +1,11 @@
+import re
+
 import pytest
 
 from django.contrib.auth.models import User
 from django.contrib.sites.models import Site
+
+from frontendv2.models import PublicDashboard
 
 pytestmark = pytest.mark.django_db
 
@@ -49,3 +53,21 @@ def test_admin_signs_in(client):
     assert response.status_code == 200
     assert response.redirect_chain[-1][0] == "/admin/"
     assert response.wsgi_request.user.is_staff
+
+
+def test_admin_view_on_site_links_to_the_dashboard_on_this_host(client, acme, no_site_for_this_host):
+    """The admin's "View on site" link for a public dashboard is its path on this host."""
+    admin_user = User.objects.create_superuser("root", "root@example.com", "admin-password-1")
+    dashboard = PublicDashboard.objects.create(
+        community=acme.community, page=PublicDashboard.OVERVIEW, created_by=admin_user
+    )
+    client.force_login(admin_user)
+
+    response = client.get(f"/admin/frontendv2/publicdashboard/{dashboard.pk}/change/")
+
+    assert response.status_code == 200
+    link = re.search(rb'<a href="([^"]*)" class="viewsitelink"', response.content)
+    assert link is not None
+    assert link.group(1).decode() == dashboard.get_absolute_url()
+    assert link.group(1).startswith(b"/public/")
+    assert b"example.com" not in response.content

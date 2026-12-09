@@ -58,4 +58,9 @@ class PublicDashboardAdmin(admin.ModelAdmin):
     def link(self, dashboard):
         return mark_safe("<a href=\"%s\" target=\"_blank\">Open</a>" % dashboard.get_absolute_url())
     link.short_description = "URL"
+
+    def view_on_site(self, dashboard):
+        # The dashboard's own path on this host. The default goes through the
+        # sites framework and would send the link to the domain of site 1.
+        return dashboard.get_absolute_url()
 admin.site.register(PublicDashboard, PublicDashboardAdmin)
