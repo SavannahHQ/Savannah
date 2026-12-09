@@ -11,22 +11,39 @@ https://docs.djangoproject.com/en/3.0/ref/settings/
 """
 
 import importlib.util
+import logging
 import os
+
 from django.contrib.messages import constants as messages
 from django.core.exceptions import ImproperlyConfigured
+
+from savannah.env import env_addresses, env_bool, env_int, env_list, env_str
 
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/3.0/howto/deployment/checklist/
-
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = '$2f0-ie0xkn__5sy1r*ypak(8v5v8&^@awp#*6^tkub6pyyr7^'
+# Most settings below can be given as environment variables, which is how a
+# production installation configures Savannah. Without them the defaults are the
+# development settings that Savannah has always had.
+# See https://docs.djangoproject.com/en/3.2/howto/deployment/checklist/
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# Set DJANGO_DEBUG=false in production: that also turns on the settings for running
+# behind an HTTPS proxy and logging to standard output, further down.
+DEBUG = env_bool('DJANGO_DEBUG', True)
+
+# SECURITY WARNING: keep the secret key used in production secret!
+SECRET_KEY = env_str('DJANGO_SECRET_KEY')
+if SECRET_KEY is None:
+    if not DEBUG:
+        raise ImproperlyConfigured(
+            "DJANGO_DEBUG is false, but the environment variable DJANGO_SECRET_KEY "
+            "is not set. Set it to a long random value that is kept secret."
+        )
+    # Published in the repository, so only fit for development.
+    SECRET_KEY = '$2f0-ie0xkn__5sy1r*ypak(8v5v8&^@awp#*6^tkub6pyyr7^'
+
 ALPHA = False
 BETA = True
 OPEN_BETA = True
@@ -34,11 +51,13 @@ IS_DEMO = False
 DEMO_POOL = 3
 DEMO_DURATION_HOURS = 24
 DEMO_SIZE = 500
-SITE_ROOT = 'https://savannahcrm.com'
-SITE_DOMAIN = 'savannahcrm.com'
-SITE_NAME = 'Savannah CRM'
-SYSTEM_USER = 'admin'
-FONTAWESOME_KIT_URL = 'https://kit.fontawesome.com/a160749d77.js'
+# The address Savannah is reached at, used in links in emails and for the return
+# addresses of the connectors' sign-in pages. No slash at the end.
+SITE_ROOT = env_str('SITE_ROOT', 'https://savannahcrm.com')
+SITE_DOMAIN = env_str('SITE_DOMAIN', 'savannahcrm.com')
+SITE_NAME = env_str('SITE_NAME', 'Savannah CRM')
+SYSTEM_USER = env_str('SYSTEM_USER', 'admin')
+FONTAWESOME_KIT_URL = env_str('FONTAWESOME_KIT_URL', 'https://kit.fontawesome.com/a160749d77.js')
 
 PUBLIC_EMAIL_DOMAINS = [
     'gmail.com',
@@ -80,15 +99,22 @@ PUBLIC_EMAIL_DOMAINS = [
 ]
 COMPANY_SUGGESTION_MATCHES = 3
 
-ALLOWED_HOSTS = []
+# Host names Savannah answers to, comma separated: savannah.example.org,localhost
+ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS')
+# Other sites whose forms may post to Savannah, comma separated. Django 3.2 compares
+# host names only, so a scheme given in front of one (https://) is removed. Django
+# 4.0 wants the scheme kept: change this when upgrading to it.
+CSRF_TRUSTED_ORIGINS = [
+    origin.split('://', 1)[-1] for origin in env_list('DJANGO_CSRF_TRUSTED_ORIGINS')
+]
 ALLOWED_EMAILS_PER_DAY = 100
-DEFAULT_FROM_EMAIL = "SavannahHQ <noreply@savannahhq.com>"
 EMAIL_CONFIRMAION_EXPIRATION_DAYS = 10
 PASSWORD_RESET_EXPIRATION_DAYS = 1
 
 MAX_CHANNEL_IMPORT_FAILURES = 24
 MAX_SOURCE_IMPORT_FAILURES = 48
-MAX_IMPORT_HISTORY_DAYS=180
+# How far back, in days, a channel's first import (or a full import) goes.
+MAX_IMPORT_HISTORY_DAYS = env_int('MAX_IMPORT_HISTORY_DAYS', 180)
 
 # Billing: plans, plan limits and Stripe subscriptions, as on the hosted service.
 # On unless the BILLING_ENABLED environment variable is 0, false, no or off (1, true,
@@ -98,16 +124,7 @@ MAX_IMPORT_HISTORY_DAYS=180
 # environment, in every process that runs Savannah: INSTALLED_APPS below is built
 # from it, and Savannah refuses to start if a settings module assigns it a different
 # value afterwards. See "Running without billing" in README.md.
-_billing_enabled = os.environ.get('BILLING_ENABLED', '').strip().lower()
-if _billing_enabled in ('', '1', 'true', 'yes', 'on'):
-    BILLING_ENABLED = True
-elif _billing_enabled in ('0', 'false', 'no', 'off'):
-    BILLING_ENABLED = False
-else:
-    raise ImproperlyConfigured(
-        "The environment variable BILLING_ENABLED is %r. Set it to true or false."
-        % os.environ['BILLING_ENABLED']
-    )
+BILLING_ENABLED = env_bool('BILLING_ENABLED', True)
 
 # Application definition
 
@@ -208,12 +225,26 @@ WSGI_APPLICATION = 'savannah.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/3.0/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': os.path.join(BASE_DIR, 'db.sqlite3'),
+# PostgreSQL when DATABASE_HOST is set, otherwise a SQLite file for development.
+if env_str('DATABASE_HOST'):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'HOST': env_str('DATABASE_HOST'),
+            'PORT': env_str('DATABASE_PORT', '5432'),
+            'NAME': env_str('DATABASE_NAME', 'savannah'),
+            'USER': env_str('DATABASE_USER', 'savannah'),
+            'PASSWORD': env_str('DATABASE_PASSWORD', ''),
+            'CONN_MAX_AGE': env_int('DATABASE_CONN_MAX_AGE', 0),
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': os.path.join(BASE_DIR, 'db.sqlite3'),
+        }
+    }
 
 # Every table was created with 32-bit integer ids, which is what Django used before 3.2.
 # Keep them for Savannah's apps and for the third-party apps that do not choose for
@@ -276,16 +307,125 @@ CRISPY_TEMPLATE_PACK = 'bootstrap4'
 # https://docs.djangoproject.com/en/3.0/howto/static-files/
 
 STATIC_URL = '/static/'
-STATIC_ROOT = './static/'
-MEDIA_ROOT = "./media/"
+STATIC_ROOT = env_str('STATIC_ROOT', './static/')
+MEDIA_ROOT = env_str('MEDIA_ROOT', './media/')
 MEDIA_URL = "/media/"
 
-SLACK_CLIENT_ID = os.environ.get('SLACK_CLIENT_ID')
-SLACK_CLIENT_SECRET = os.environ.get('SLACK_CLIENT_SECRET')
+SLACK_CLIENT_ID = env_str('SLACK_CLIENT_ID')
+SLACK_CLIENT_SECRET = env_str('SLACK_CLIENT_SECRET')
 SLACK_SCOPE = 'channels:history,channels:read,users:read'
 
-GITHUB_CLIENT_ID = os.environ.get('GITHUB_CLIENT_ID')
-GITHUB_CLIENT_SECRET = os.environ.get('GITHUB_CLIENT_SECRET')
+GITHUB_CLIENT_ID = env_str('GITHUB_CLIENT_ID')
+GITHUB_CLIENT_SECRET = env_str('GITHUB_CLIENT_SECRET')
 GITHUB_SCOPE = "read:org,public_repo"
 
+# The OAuth applications and other settings of the remaining connectors, each from
+# the environment variable of the same name. Not set, a connector's settings are
+# None, and the connector is not available.
+DISCORD_CLIENT_ID = env_str('DISCORD_CLIENT_ID')
+DISCORD_APP_SECRET = env_str('DISCORD_APP_SECRET')
+DISCORD_BOT_SECRET = env_str('DISCORD_BOT_SECRET')
+FACEBOOK_CLIENT_ID = env_str('FACEBOOK_CLIENT_ID')
+FACEBOOK_CLIENT_SECRET = env_str('FACEBOOK_CLIENT_SECRET')
+GITLAB_CLIENT_ID = env_str('GITLAB_CLIENT_ID')
+GITLAB_CLIENT_SECRET = env_str('GITLAB_CLIENT_SECRET')
+MEETUP_CLIENT_ID = env_str('MEETUP_CLIENT_ID')
+MEETUP_CLIENT_SECRET = env_str('MEETUP_CLIENT_SECRET')
+REDDIT_CLIENT_ID = env_str('REDDIT_CLIENT_ID')
+REDDIT_CLIENT_SECRET = env_str('REDDIT_CLIENT_SECRET')
+# Reddit asks every API client to identify itself with a User-Agent of its own.
+REDDIT_USER_AGENT = env_str('REDDIT_USER_AGENT', 'web:com.savannahcrm:1.1 (by /u/mhall119)')
+SALESFORCE_CLIENT_ID = env_str('SALESFORCE_CLIENT_ID')
+SALESFORCE_CLIENT_SECRET = env_str('SALESFORCE_CLIENT_SECRET')
+SALESFORCE_PACKAGE_URL = env_str('SALESFORCE_PACKAGE_URL')
+SLACK_SIGNING_SECRET = env_str('SLACK_SIGNING_SECRET')
+STACKEXCHANGE_CLIENT_ID = env_str('STACKEXCHANGE_CLIENT_ID')
+STACKEXCHANGE_CLIENT_KEY = env_str('STACKEXCHANGE_CLIENT_KEY')
+STACKEXCHANGE_CLIENT_SECRET = env_str('STACKEXCHANGE_CLIENT_SECRET')
+TWITTER_CLIENT_ID = env_str('TWITTER_CLIENT_ID')
+TWITTER_CLIENT_SECRET = env_str('TWITTER_CLIENT_SECRET')
+# The sign-up link shown where a feature is not available yet.
+SAVANAH_NEWSLETTER = env_str('SAVANAH_NEWSLETTER')
+
+# Settings that code looks up with a default of its own. Each is set from the
+# environment variable of the same name when that is set, and otherwise left out so
+# that the default applies.
+for _name in (
+    'GOOGLE_ANALYTICS_ID',
+    # Billing (dj-stripe), used only when BILLING_ENABLED is on.
+    'STRIPE_LIVE_PUBLIC_KEY', 'STRIPE_LIVE_SECRET_KEY',
+    'STRIPE_TEST_PUBLIC_KEY', 'STRIPE_TEST_SECRET_KEY',
+    'STRIPE_PUBLIC_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_PRODUCT_ID',
+    'DJSTRIPE_WEBHOOK_SECRET',
+):
+    if env_str(_name) is not None:
+        globals()[_name] = env_str(_name)
+if env_str('STRIPE_LIVE_MODE') is not None:
+    STRIPE_LIVE_MODE = env_bool('STRIPE_LIVE_MODE', False)
+
 TOTD_EXCLUDE_NS = ['admin']
+
+# Email. Without EMAIL_HOST, Django's defaults apply: SMTP on localhost, port 25.
+if env_str('EMAIL_BACKEND'):
+    EMAIL_BACKEND = env_str('EMAIL_BACKEND')
+EMAIL_HOST = env_str('EMAIL_HOST', 'localhost')
+EMAIL_PORT = env_int('EMAIL_PORT', 25)
+EMAIL_HOST_USER = env_str('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = env_str('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS', False)
+EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL', False)
+if EMAIL_USE_TLS and EMAIL_USE_SSL:
+    raise ImproperlyConfigured(
+        "EMAIL_USE_TLS and EMAIL_USE_SSL are both true. Set only one of them: "
+        "EMAIL_USE_TLS for STARTTLS (usually port 587), EMAIL_USE_SSL for port 465."
+    )
+DEFAULT_FROM_EMAIL = env_str('DEFAULT_FROM_EMAIL', "SavannahHQ <noreply@savannahhq.com>")
+if env_str('SERVER_EMAIL'):
+    SERVER_EMAIL = env_str('SERVER_EMAIL')
+# Who is told about errors and new communities: "Name <address>, Name <address>".
+ADMINS = env_addresses('ADMINS')
+
+# Running in production, behind a proxy that terminates HTTPS (Caddy). The proxy
+# must set X-Forwarded-Proto itself, overwriting any value a client sends.
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    # Django already sends X-Content-Type-Options: nosniff, X-Frame-Options: DENY
+    # and Referrer-Policy: same-origin by default, in development as well.
+    # HSTS is opt-in: once a browser has seen it, the site cannot go back to plain
+    # HTTP until it expires. Try a few minutes before setting a year (31536000).
+    SECURE_HSTS_SECONDS = env_int('SECURE_HSTS_SECONDS', 0)
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool('SECURE_HSTS_INCLUDE_SUBDOMAINS', False)
+    SECURE_HSTS_PRELOAD = env_bool('SECURE_HSTS_PRELOAD', False)
+    # The proxy normally redirects HTTP to HTTPS; this makes Django do it as well.
+    SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', False)
+
+    # Log to standard output, for the container's log. Errors still go by email to
+    # ADMINS, as with Django's own logging.
+    LOG_LEVEL = env_str('LOG_LEVEL', 'INFO').upper()
+    if not isinstance(logging.getLevelName(LOG_LEVEL), int):
+        raise ImproperlyConfigured(
+            "The environment variable LOG_LEVEL is %r. Set it to DEBUG, INFO, "
+            "WARNING, ERROR or CRITICAL." % os.environ['LOG_LEVEL']
+        )
+    LOGGING = {
+        'version': 1,
+        'disable_existing_loggers': False,
+        'formatters': {
+            'plain': {
+                'format': '%(asctime)s %(levelname)s %(name)s %(message)s',
+            },
+        },
+        'handlers': {
+            'stdout': {
+                'class': 'logging.StreamHandler',
+                'stream': 'ext://sys.stdout',
+                'formatter': 'plain',
+            },
+        },
+        'root': {
+            'handlers': ['stdout'],
+            'level': LOG_LEVEL,
+        },
+    }
