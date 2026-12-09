@@ -9,7 +9,8 @@ from corm.models import Community, Contact, Member
 class Command(BaseCommand):
     help = (
         "Mark as bots the community members whose identities show they are bots, "
-        "or who are in their community's known bots list"
+        "or who are in their community's known bots list. Members are updated in "
+        "bulk, so no Member.updated webhooks are sent (imports still send them)"
     )
 
     def add_arguments(self, parser):

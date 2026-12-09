@@ -107,7 +107,7 @@ Members imported before their account was recognised, or before a name was added
 ./env/bin/python manage.py mark_bots [--community ID] [--dry-run]
 ```
 
-It lists each member it marks; `--dry-run` lists them without changing anything. Without `--community` it runs for every active community. Run it every night, before `make_suggestions`.
+It lists each member it marks; `--dry-run` lists them without changing anything. It changes the members in bulk, so it sends no `Member.updated` webhooks; members marked during an import still send them. Without `--community` it runs for every active community. Run it every night, before `make_suggestions`.
 
 ## Running without billing
 
