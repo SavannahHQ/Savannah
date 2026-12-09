@@ -61,6 +61,7 @@ VARIABLES = (
     "STRIPE_LIVE_MODE",
     "SAVANAH_NEWSLETTER",
     "SLACK_THREAD_LOOKBACK_DAYS",
+    "REDDIT_USER_AGENT",
 )
 MISSING = "<not set>"
 
@@ -617,12 +618,14 @@ def test_connector_settings_have_the_variables_names():
         "GOOGLE_ANALYTICS_ID",
         "STRIPE_LIVE_MODE",
         "SLACK_THREAD_LOOKBACK_DAYS",
+        "REDDIT_USER_AGENT",
         SLACK_CLIENT_ID="slack-id",
         DISCORD_CLIENT_ID="discord-id",
         STACKEXCHANGE_CLIENT_KEY="stackexchange-key",
         GOOGLE_ANALYTICS_ID="G-EXAMPLE",
         STRIPE_LIVE_MODE="false",
         SLACK_THREAD_LOOKBACK_DAYS="3",
+        REDDIT_USER_AGENT="web:org.example.savannah:1.0 (by /u/example)",
     )
 
     assert values == {
@@ -632,7 +635,13 @@ def test_connector_settings_have_the_variables_names():
         "GOOGLE_ANALYTICS_ID": "G-EXAMPLE",
         "STRIPE_LIVE_MODE": False,
         "SLACK_THREAD_LOOKBACK_DAYS": 3,
+        "REDDIT_USER_AGENT": "web:org.example.savannah:1.0 (by /u/example)",
     }
+
+
+def test_reddit_user_agent_is_left_to_the_connector_when_not_set():
+    """Without the variable the setting is None, so the Reddit connector's own default applies."""
+    assert read_settings("REDDIT_USER_AGENT") == {"REDDIT_USER_AGENT": None}
 
 
 def test_import_history_days():

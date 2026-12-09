@@ -370,6 +370,9 @@ MEETUP_CLIENT_ID = env_str('MEETUP_CLIENT_ID')
 MEETUP_CLIENT_SECRET = env_str('MEETUP_CLIENT_SECRET')
 REDDIT_CLIENT_ID = env_str('REDDIT_CLIENT_ID')
 REDDIT_CLIENT_SECRET = env_str('REDDIT_CLIENT_SECRET')
+# Reddit asks for "<platform>:<app id>:<version> (by /u/<username>)". When this is not
+# set, corm/plugins/reddit.py sends a generic one without a username.
+REDDIT_USER_AGENT = env_str('REDDIT_USER_AGENT')
 SALESFORCE_CLIENT_ID = env_str('SALESFORCE_CLIENT_ID')
 SALESFORCE_CLIENT_SECRET = env_str('SALESFORCE_CLIENT_SECRET')
 SALESFORCE_PACKAGE_URL = env_str('SALESFORCE_PACKAGE_URL')
