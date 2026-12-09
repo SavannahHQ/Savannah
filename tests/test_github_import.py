@@ -63,10 +63,11 @@ def repository(acme, paged_web, monkeypatch):
 
 
 def import_repository(repository, full_import=False):
-    importer = GithubImporter(repository.channel.source)
-    importer.full_import = full_import
-    importer.import_channel(
-        repository.channel, datetime.datetime.utcnow() - datetime.timedelta(days=365)
+    """Import the way run() does: full_import is set for a first import or --full."""
+    GithubImporter(repository.channel.source).import_channel(
+        repository.channel,
+        datetime.datetime.utcnow() - datetime.timedelta(days=365),
+        full_import,
     )
 
 
@@ -138,3 +139,18 @@ def test_github_import_retries_only_once_after_waiting(repository):
 
     assert len(repository.waits) == 1
     assert sum(url.startswith(ISSUES_URL) for url in repository.web.requests) == 2
+
+
+def test_a_first_import_waits_for_the_rate_limit_like_a_backfill(repository):
+    """A first import fetches the whole window, so it waits out a long reset."""
+    repository.web.replies[ISSUES_URL] = [
+        rate_limited(int(time.time()) + 3000),
+        (200, {}, [PULL_REQUEST]),
+    ]
+
+    GithubImporter(repository.channel.source).run()
+
+    repository.channel.refresh_from_db()
+    assert repository.channel.import_failed_message is None
+    assert len(repository.waits) == 1 and 2990 <= repository.waits[0] <= 3001
+    assert Contribution.objects.filter(channel=repository.channel).count() == 1

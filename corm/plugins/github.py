@@ -216,6 +216,9 @@ class GithubImporter(PluginImporter):
             'Authorization': 'token %s' % source.auth_secret,
         }
         self.TIMESTAMP_FORMAT = GITHUB_TIMESTAMP
+        # Set by import_channel: whether it is importing the whole history window
+        # (a first import or --full) rather than catching up since the last run
+        self._whole_window = False
         self.PR_CONTRIBUTION, created = ContributionType.objects.get_or_create(community=source.community, source=source, name="Pull Request")
         feedback, created = ContributionType.objects.get_or_create(
             community=source.community,
@@ -226,16 +229,17 @@ class GithubImporter(PluginImporter):
     def api_call(self, path):
         resp = self.api_request(path, headers=self.API_HEADERS)
         if resp.status_code in (403, 429) and resp.headers.get('X-RateLimit-Remaining') == '0':
-            # The hourly allowance is used up, which a long import can do. A backfill
-            # waits until GitHub resets it (at most an hour) and tries again; a regular
-            # import only waits a few minutes, so as not to hold up the other imports,
-            # and otherwise fails and starts from the same place next time.
+            # The hourly allowance is used up, which a long import can do. A first
+            # import or a backfill waits until GitHub resets it (at most an hour) and
+            # tries again; a regular import only waits a few minutes, so as not to hold
+            # up the other imports, and otherwise fails and starts from the same place
+            # next time.
             try:
                 reset = int(resp.headers.get('X-RateLimit-Reset'))
             except (TypeError, ValueError):
                 reset = time() + 60
             wait = min(max(reset - time(), 0) + 1, GITHUB_LONGEST_RATE_LIMIT_WAIT)
-            if not self.full_import and wait > GITHUB_LONGEST_INCREMENTAL_WAIT:
+            if not self._whole_window and wait > GITHUB_LONGEST_INCREMENTAL_WAIT:
                 raise RuntimeError("Github API returned %s: rate limit reached, resets in %d minutes" % (resp.status_code, wait // 60))
             sleep(wait)
             resp = self.api_request(path, headers=self.API_HEADERS)
@@ -270,6 +274,7 @@ class GithubImporter(PluginImporter):
             print("Failed to lookup identity info: %s" % resp.content)
 
     def import_channel(self, channel, from_date, full_import=False):
+      self._whole_window = full_import
       source = channel.source
       community = source.community
       github_path = channel.origin_id.split('/')
