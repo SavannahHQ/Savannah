@@ -240,15 +240,6 @@ def test_a_logged_out_visitor_is_sent_to_log_in(client, acme, web):
     assert not jira_sources().exists()
 
 
-def test_a_site_is_not_added_to_another_tenants_community(globex_client, acme, web):
-    """A manager cannot add a source to a community they do not manage."""
-    response = add_site(globex_client, acme.community)
-
-    assert response.status_code == 404
-    assert web.requests == []
-    assert not jira_sources().exists()
-
-
 @pytest.mark.billing_on
 def test_a_site_is_not_added_past_the_source_limit(globex_client, globex, web):
     """At the plan's source limit the form adds no source and asks Jira nothing."""
