@@ -9,7 +9,7 @@ from corm.models import Member, MemberWatch, Contact, Conversation, Contribution
 from corm.connectors import ConnectionManager
 from corm.email import EmailMessage
 from django.conf import settings
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.shortcuts import reverse
 from django.contrib.contenttypes.models import ContentType
 from notifications.signals import notify
@@ -17,6 +17,14 @@ from notifications.models import Notification
 
 # URL_MATCHER = re.compile(r"(?i)\b((?:https?://|www\d{0,3}[.]|[a-z0-9.\-]+[.][a-z]{2,4}/)(?:[^\s\|()<>]+|\(([^\s\|()<>]+|(\([^\s\|()<>]+\)))*\))+(?:\(([^\s\|()<>]+|(\([^\s\|()<>]+\)))*\)|[^\s\|`!()\[\]{};:'\".,<>?«»“”‘’]))")
 URL_MATCHER = re.compile(r"(https?://[0-9a-zA-Z.-]+(:[0-9]+)?(/[^\s|()<>'\"]*)?)")
+# Longer links are skipped rather than stored
+MAX_LINK_LENGTH = 8192
+
+def link_host(link):
+    try:
+        return urllib.parse.urlparse(link).hostname or 'unknown host'
+    except ValueError:
+        return 'unknown host'
 
 def install_plugins():
     for plugin in settings.CORM_PLUGINS:
@@ -188,6 +196,8 @@ class PluginImporter:
         if link in self._link_cache:
             return self._link_cache[link]
         else:
+            if len(link) > MAX_LINK_LENGTH:
+                raise RuntimeError("Link is longer than %s characters" % MAX_LINK_LENGTH)
             url = urllib.parse.urlparse(link)
             if not url.hostname or not url.scheme:
                 raise RuntimeError("Failed to parse link: %s" % link)
@@ -283,9 +293,12 @@ class PluginImporter:
                     with transaction.atomic():
                         hl = self.make_hyperlink(link)
                         convo.links.add(hl)
-                except Exception:
+                except (DatabaseError, RuntimeError, ValueError, Hyperlink.MultipleObjectsReturned) as e:
                     # Keep going even if capturing the hyperlink fails, and forget a link the savepoint rolled back
                     self._link_cache.pop(link, None)
+                    if self.verbosity:
+                        # Only the host: the rest of a URL can carry tokens
+                        print("Failed to record link to %s: %s" % (link_host(link), e.__class__.__name__))
 
         if speaker and tstamp is not None:
             for watch in MemberWatch.objects.filter(member=speaker, start__lte=tstamp):
