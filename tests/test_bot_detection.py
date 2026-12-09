@@ -483,6 +483,30 @@ def test_the_list_has_a_size_limit(owner_client, acme, known_bots, error):
     assert acme.community.known_bots == before
 
 
+@pytest.mark.parametrize(
+    "limit, value, known_bots, error",
+    [
+        ("KNOWN_BOTS_MAX_CHARACTERS", 1234, "x" * 1235, "at most 1,234 characters"),
+        ("KNOWN_BOTS_MAX_NAMES", 2, "a\nb\nc", "at most 2 names"),
+    ],
+    ids=["characters", "names"],
+)
+def test_the_size_limit_message_gives_the_limit(
+    owner_client, acme, monkeypatch, limit, value, known_bots, error
+):
+    from frontendv2.views.community import CommunityForm
+
+    monkeypatch.setattr(CommunityForm, limit, value)
+
+    response = owner_client.post(
+        f"/community/{acme.community.id}/change",
+        edit_community_form(acme.community, known_bots=known_bots),
+    )
+
+    assert response.status_code == 200
+    assert error in response.content.decode()
+
+
 def test_a_list_at_the_limit_is_saved(owner_client, acme):
     known_bots = "\n".join(f"bot-{n}" for n in range(500))
 

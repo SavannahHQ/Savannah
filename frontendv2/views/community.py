@@ -460,9 +460,13 @@ class CommunityForm(forms.ModelForm):
     def clean_known_bots(self):
         known_bots = self.cleaned_data['known_bots']
         if len(known_bots) > self.KNOWN_BOTS_MAX_CHARACTERS:
-            raise forms.ValidationError("Please keep the list of known bots to at most 10,000 characters.")
+            raise forms.ValidationError(
+                f"Please keep the list of known bots to at most {self.KNOWN_BOTS_MAX_CHARACTERS:,} characters."
+            )
         if len(parse_known_bots(known_bots)) > self.KNOWN_BOTS_MAX_NAMES:
-            raise forms.ValidationError("Please list at most 500 names of known bots.")
+            raise forms.ValidationError(
+                f"Please list at most {self.KNOWN_BOTS_MAX_NAMES:,} names of known bots."
+            )
         return known_bots
 
     def __init__(self, *args, **kwargs):
