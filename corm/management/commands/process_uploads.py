@@ -98,7 +98,8 @@ class Command(BaseCommand):
                     member = self.get_member_by_origin(upload.source, record[origin_id_column])
                 managed_fields = {}
                 for c, field in upload.mapping.items():
-                    if field:
+                    # A blank cell means the file has no value there, not an empty one
+                    if field and record[columns[c]].strip():
                         if self.verbosity >= 3:
                             print("%s = %s" % (field, record[columns[c]]))
 
