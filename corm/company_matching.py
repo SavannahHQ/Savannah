@@ -58,6 +58,15 @@ SHARED_PLATFORM_HOSTS = frozenset((
     "crunchbase.com",
 ))
 
+# A dotted name is read as a domain when it starts with "www." or ends in one of
+# these, or in a two-letter country code that is not in NOT_COUNTRY_CODES.
+# Otherwise its dots are dropped, so "Node.js" is "nodejs" and not "node".
+GENERIC_TLDS = frozenset(("com", "org", "net", "io", "co"))
+
+# Two-letter endings that, in a name, are far more likely to be a file
+# extension or a language than a country.
+NOT_COUNTRY_CODES = frozenset(("js", "ts", "py", "rb", "rs", "pl", "md", "sh", "cs", "fs", "go"))
+
 # Keys shorter than this are never compared: short names collide too easily.
 MIN_KEY_LENGTH = 4
 
@@ -84,6 +93,15 @@ def _is_shared_platform(host):
     return any(host == shared or host.endswith("." + shared) for shared in SHARED_PLATFORM_HOSTS)
 
 
+def _is_domain_name(folded):
+    if not _DOMAIN_LIKE.match(folded):
+        return False
+    if folded.startswith("www."):
+        return True
+    tld = folded.rsplit(".", 1)[-1]
+    return tld in GENERIC_TLDS or (len(tld) == 2 and tld not in NOT_COUNTRY_CODES)
+
+
 def _registered_labels(host):
     """The labels of a host before its top-level domain: www.example.co.uk gives ["example"]."""
     labels = _strip_www(host).split(".")[:-1]
@@ -100,11 +118,11 @@ def _key(words):
 def name_words(name):
     """The words of a company name, folded, without punctuation or legal suffixes.
 
-    A name that looks like a domain ("www.acquia.com") loses its "www." and its
-    top-level domain first.
+    A name that is a domain ("www.acquia.com", see _is_domain_name) loses its
+    "www." and its top-level domain first.
     """
     folded = _fold(name or "")
-    if _DOMAIN_LIKE.match(folded):
+    if _is_domain_name(folded):
         words = [word for label in _registered_labels(folded) for word in _WORD.findall(label)]
     else:
         # Dots and apostrophes join letters ("S.A.", "O'Neil") rather than split words.

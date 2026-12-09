@@ -70,6 +70,35 @@ def test_names_are_normalised(name, key):
     assert normalise_name(name) == key
 
 
+@pytest.mark.parametrize(
+    "name, key",
+    [
+        ("Node.js", "nodejs"),
+        ("NodeJS", "nodejs"),
+        ("Node", "node"),
+        ("Next.js", "nextjs"),
+        ("Vue.ts", "vuets"),
+        ("Socket.io", "socket"),
+        ("Acquia.de", "acquia"),
+        ("www.Initech.dev", "initech"),
+    ],
+)
+def test_a_dotted_name_is_a_domain_only_with_a_real_top_level_domain(name, key):
+    assert normalise_name(name) == key
+
+
+def test_node_js_is_matched_to_nodejs_but_not_to_node(acme):
+    dotted = company(acme, "Node.js")
+    joined = company(acme, "NodeJS")
+    plain = company(acme, "Node")
+
+    suggest(acme)
+
+    assert suggested_between(dotted, joined).exists()
+    assert not suggested_between(dotted, plain).exists()
+    assert not suggested_between(joined, plain).exists()
+
+
 def test_generic_words_are_trimmed_only_while_two_words_remain():
     assert name_keys("Aivie Marketing Automation") == {
         "aiviemarketingautomation",
