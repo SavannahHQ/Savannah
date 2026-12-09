@@ -6,11 +6,14 @@ members into Bots and nothing else, and leaves alone a role a manager set by han
 """
 
 import datetime
+import io
 import json
 from urllib.parse import quote
 
 import pytest
 from django.contrib.auth.models import User
+from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from conftest import PASSWORD
 from corm.bots import DEFAULT_KNOWN_BOTS, is_bot_login, looks_like_bot
@@ -366,3 +369,79 @@ def test_signed_out_visitors_cannot_edit_the_list(client, acme):
     assert "/login" in response["Location"]
     acme.community.refresh_from_db()
     assert acme.community.known_bots == before
+
+
+# The mark_bots command
+
+
+@pytest.fixture
+def existing(acme):
+    """Members imported before detection existed, all still in the Community role."""
+    community = acme.community
+    community.known_bots = "codecov-commenter\nMautibot"
+    community.save()
+    github, _ = add_source(community, "corm.plugins.github", "acme-github")
+    slack, _ = add_source(community, "corm.plugins.slack", "acme-slack")
+    return {
+        "app": add_member(community, github, "stale[bot]"),
+        "listed": add_member(community, github, "codecov-commenter", name="Codecov Comments Bot"),
+        "listed_by_name": add_member(community, github, "the-bot-account", name="mautibot"),
+        "slackbot": add_member(community, slack, "Slackbot", origin_id="slack.com/USLACKBOT"),
+        "talbot": add_member(community, github, "talbot", name="Jo Talbot"),
+        "abbot": add_member(community, slack, "abbot", origin_id="slack.com/U0ABBOT"),
+        "staff": add_member(community, github, "github-actions[bot]", role=Member.STAFF),
+        "by_hand": add_member(community, github, "dependabot[bot]", by_hand=True),
+    }
+
+
+def test_mark_bots_marks_existing_bots_only(existing, acme):
+    out = io.StringIO()
+    call_command("mark_bots", community_id=acme.community.id, stdout=out)
+
+    roles = {key: role_of(member) for key, member in existing.items()}
+    assert roles == {
+        "app": Member.BOT,
+        "listed": Member.BOT,
+        "listed_by_name": Member.BOT,
+        "slackbot": Member.BOT,
+        "talbot": Member.COMMUNITY,
+        "abbot": Member.COMMUNITY,
+        "staff": Member.STAFF,
+        "by_hand": Member.COMMUNITY,
+    }
+    assert "Marked 4 member(s) as bots" in out.getvalue()
+    assert "Marked stale[bot]" in out.getvalue()
+    assert "Talbot" not in out.getvalue()
+
+
+def test_mark_bots_dry_run_changes_nothing(existing, acme):
+    out = io.StringIO()
+    call_command("mark_bots", community_id=acme.community.id, dry_run=True, stdout=out)
+
+    assert all(role_of(m) != Member.BOT for m in existing.values())
+    assert "Would mark 4 member(s) as bots" in out.getvalue()
+    assert "Would mark Slackbot" in out.getvalue()
+
+
+def test_mark_bots_keeps_to_the_community_it_is_given(existing, acme, globex):
+    other_source, _ = add_source(globex.community, "corm.plugins.github", "globex-github")
+    other = add_member(globex.community, other_source, "stale[bot]")
+
+    call_command("mark_bots", community_id=acme.community.id, stdout=io.StringIO())
+
+    assert role_of(existing["app"]) == Member.BOT
+    assert role_of(other) == Member.COMMUNITY
+
+
+def test_mark_bots_without_a_community_runs_for_every_active_community(existing, globex):
+    other_source, _ = add_source(globex.community, "corm.plugins.github", "globex-github")
+    other = add_member(globex.community, other_source, "stale[bot]")
+
+    call_command("mark_bots", stdout=io.StringIO())
+
+    assert role_of(other) == Member.BOT
+
+
+def test_mark_bots_rejects_an_unknown_community(db):
+    with pytest.raises(CommandError, match="There is no community 987654"):
+        call_command("mark_bots", community_id=987654, stdout=io.StringIO())
