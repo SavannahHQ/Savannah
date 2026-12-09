@@ -23,6 +23,7 @@ DEFAULT_USER_AGENT = "web:savannah-crm:1.1"
 def user_agent():
     return getattr(settings, 'REDDIT_USER_AGENT', None) or DEFAULT_USER_AGENT
 
+
 AUTHORIZATION_BASE_URL = 'https://www.reddit.com/api/v1/authorize'
 TOKEN_URL = 'https://www.reddit.com/api/v1/access_token'
 REFRESH_URL = 'https://www.reddit.com/api/v1/access_token'

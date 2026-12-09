@@ -3,7 +3,7 @@ import json
 import urllib.parse
 
 import pytest
-
+from django.contrib.messages import get_messages
 from django.urls import reverse
 
 from corm.models import Source, UserAuthCredentials
@@ -142,22 +142,17 @@ def test_slack_callback_updates_a_source_connected_with_the_classic_flow(
     assert source.auth_secret == "xoxp-test-user-token"
 
 
-def test_slack_callback_without_a_user_token_connects_nothing(
-    owner_client, acme, settings, web
-):
-    """A bot-only answer has no token Savannah can read channels with."""
-    bot_only = {**SLACK_V2_RESPONSE, "authed_user": {"id": "U1234"}}
+def refused_slack_connection(owner_client, acme, settings, web, answer):
+    """Return the callback's redirect and messages for an oauth.v2.access answer."""
     web.responses[("POST", SLACK_TOKEN_URL)] = (
         "application/json",
-        json.dumps(bot_only).encode(),
+        json.dumps(answer).encode(),
     )
     _, approval_query = start_slack_connection(owner_client, acme, settings)
-
     returned = owner_client.get(
         reverse("slack_callback"),
         {"code": "one-time-code", "state": approval_query["state"][0]},
     )
-
     assert returned["Location"] == reverse(
         "sources", kwargs={"community_id": acme.community.pk}
     )
@@ -165,6 +160,74 @@ def test_slack_callback_without_a_user_token_connects_nothing(
     assert not UserAuthCredentials.objects.filter(
         connector="corm.plugins.slack"
     ).exists()
+    return [str(message) for message in get_messages(returned.wsgi_request)]
+
+
+def test_slack_callback_refuses_a_rotating_user_token(
+    owner_client, acme, settings, web
+):
+    """Savannah never refreshes a token, so one that expires cannot be used."""
+    rotating = {
+        **SLACK_V2_RESPONSE,
+        "authed_user": {
+            **SLACK_V2_RESPONSE["authed_user"],
+            "access_token": "xoxe.xoxp-test-user-token",
+            "refresh_token": "xoxe-1-test-refresh",
+            "expires_in": 43200,
+        },
+    }
+
+    shown = refused_slack_connection(owner_client, acme, settings, web, rotating)
+
+    assert any("turn off token rotation" in message for message in shown)
+
+
+def test_slack_callback_refuses_an_organisation_wide_install(
+    owner_client, acme, settings, web
+):
+    """An Enterprise Grid install has no single workspace to make a source of."""
+    org_wide = {
+        **SLACK_V2_RESPONSE,
+        "team": None,
+        "enterprise": {"name": "Example Org", "id": "E12345678"},
+        "is_enterprise_install": True,
+    }
+
+    shown = refused_slack_connection(owner_client, acme, settings, web, org_wide)
+
+    assert any(
+        "into a single workspace, not the organisation" in message
+        for message in shown
+    )
+
+
+def test_slack_callback_refuses_an_answer_without_a_user_token(
+    owner_client, acme, settings, web
+):
+    """A bot-only answer has no token Savannah can read channels with."""
+    bot_only = {**SLACK_V2_RESPONSE, "authed_user": {"id": "U1234"}}
+
+    shown = refused_slack_connection(owner_client, acme, settings, web, bot_only)
+
+    assert any("user token scopes" in message for message in shown)
+
+
+def test_slack_callback_with_a_rejected_code_connects_nothing(
+    owner_client, acme, settings, web
+):
+    """Slack refusing the code is reported without the secret or the code."""
+    shown = refused_slack_connection(
+        owner_client,
+        acme,
+        settings,
+        web,
+        {"ok": False, "error": "invalid_code"},
+    )
+
+    assert shown
+    for message in shown:
+        assert "savannah-client-secret" not in message
+        assert "one-time-code" not in message
 
 
 REDDIT_UA = "web:org.example.savannah:2.0 (by /u/example-maintainer)"

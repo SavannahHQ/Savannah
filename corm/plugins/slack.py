@@ -4,6 +4,7 @@ import re
 import json
 from corm.models import *
 from urllib.parse import urlparse, parse_qs
+from requests.auth import HTTPBasicAuth
 from requests_oauthlib import OAuth2Session
 from django.conf import settings
 from django.shortcuts import redirect, get_object_or_404, reverse
@@ -14,14 +15,13 @@ from django.http import HttpResponse
 import hmac
 import requests
 
-# Slack's v2 OAuth flow. Slack stopped accepting new classic apps on 4 June 2024,
-# and an app registered since then can only be installed this way.
+# Slack's v2 OAuth flow.
 AUTHORIZATION_BASE_URL = 'https://slack.com/oauth/v2/authorize'
 TOKEN_URL = 'https://slack.com/api/oauth.v2.access'
 
-# Savannah reads conversations and members as the user who installs the app, as it
-# did with the classic flow, so it sees every channel that user can see without the
-# app having to be invited to each one. These are the app's "User Token Scopes".
+# Savannah reads conversations and members as the user who installs the app, so it
+# sees every channel that user can see without the app being invited to each one.
+# These are the app's "User Token Scopes"; the token they bring is the one stored.
 USER_SCOPES = [
     'channels:history',
     'channels:read',
@@ -32,10 +32,30 @@ USER_SCOPES = [
     'team:read',
 ]
 # Message shortcuts need "commands", which the v2 flow only grants as a bot scope:
-# the app's "Bot Token Scopes". The bot token it brings is not stored.
+# the app's "Bot Token Scopes". Asking for a bot scope is also what puts a top-level
+# access_token (the bot's) in the oauth.v2.access answer, which oauthlib requires.
+# That bot token is not stored.
 BOT_SCOPES = [
     'commands',
 ]
+
+
+class SlackAuthorizationError(Exception):
+    """Slack's answer cannot be used as a source; the message is fixed text."""
+
+
+def user_token_from(token):
+    """Return (team, authed_user) from an oauth.v2.access answer Savannah can use."""
+    if token.get('is_enterprise_install') or not token.get('team'):
+        raise SlackAuthorizationError('Install Savannah into a single workspace, not the organisation.')
+    authed_user = token.get('authed_user') or {}
+    if not authed_user.get('access_token'):
+        raise SlackAuthorizationError('Slack did not grant the user token scopes Savannah needs.')
+    if 'refresh_token' in authed_user or 'expires_in' in authed_user:
+        raise SlackAuthorizationError('Savannah cannot use expiring Slack tokens: turn off token rotation in the Slack app settings.')
+    return token['team'], authed_user
+
+
 CONVERSATIONS_URL = 'https://slack.com/api/conversations.history?channel=%(channel)s&cursor=%(cursor)s&oldest=%(oldest)s'
 CONVERSATION_LOOKUP = 'https://slack.com/api/conversations.history?channel=%(channel)s&latest=%(ts)s&limit=1&inclusive=1'
 THREAD_URL = 'https://slack.com/api/conversations.replies?channel=%(channel)s&ts=%(thread_ts)s&cursor=%(cursor)s&oldest=%(oldest)s'
@@ -68,14 +88,11 @@ def callback(request):
     client = OAuth2Session(client_id, state=request.session['oauth_state'], redirect_uri=callback_uri)
 
     try:
-        token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), client_secret=client_secret)
-        # The v2 answer puts the token Savannah reads with, a user token like the
-        # classic flow's, under authed_user. The top-level token is the bot's.
-        authed_user = token.get('authed_user') or {}
-        user_token = authed_user.get('access_token')
-        if not user_token:
-            raise RuntimeError('Slack did not grant the user scopes Savannah needs')
-        team = token['team']
+        token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), auth=HTTPBasicAuth(client_id, client_secret))
+        # The installing user's token, which Savannah reads with, is under
+        # authed_user. The top-level token is the bot's and is not stored.
+        team, authed_user = user_token_from(token)
+        user_token = authed_user['access_token']
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.slack", server=request.session['oauth_slack_instance'], defaults={"auth_id": authed_user['id'], "auth_secret": user_token})
         source, created = Source.objects.update_or_create(community=community, auth_id=team['id'], connector="corm.plugins.slack", defaults={'name':team['name'], 'icon_name': 'fab fa-slack', 'auth_secret': user_token, 'server':request.session['oauth_slack_instance']})
         if created:
@@ -84,6 +101,9 @@ def callback(request):
             messages.info(request, 'Your Slack source has been updated.')
 
         return redirect(reverse('channels', kwargs={'community_id':community.id, 'source_id':source.id}))
+    except SlackAuthorizationError as e:
+        messages.add_message(request, messages.ERROR, 'Unable to connect your Slack workspace: %s' % e)
+        return redirect(reverse('sources', kwargs={'community_id':community.id}))
     except Exception as e:
         messages.add_message(request, messages.ERROR, 'Unable to connect your Slack workspace: %s' % e)
         return redirect(reverse('sources', kwargs={'community_id':community.id}))
