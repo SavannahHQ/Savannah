@@ -352,6 +352,16 @@ def test_a_name_that_is_another_company_s_domain_stem_is_a_match(acme):
     assert suggestion.reason == "Name match: Hooli (hooli.com)"
 
 
+def test_a_website_with_a_path_still_gives_its_host_s_stem(acme):
+    named = company(acme, "Hooli")
+    owner = company(acme, "Hooli XYZ", website="https://www.hooli.com/about/")
+
+    suggest(acme)
+    suggestion = suggested_between(named, owner).get()
+
+    assert suggestion.reason == "Name match: Hooli (hooli.com)"
+
+
 def test_a_name_is_not_matched_to_part_of_a_domain_stem(acme):
     stem_owner = company(acme, "Aivie", "aivie.ch")
     longer = company(acme, "aiviemarketing")

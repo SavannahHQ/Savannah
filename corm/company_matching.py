@@ -308,8 +308,8 @@ def find_company_merges(companies, existing_pairs=()):
         if website:
             key, host = website
             by_website.setdefault(key, []).append(company)
-            if key == host:
-                hosts.add(host)
+            # Whatever the path; a shared platform's host gives no stem anyway.
+            hosts.add(host)
         for key in name_keys(company.name):
             by_name.setdefault(key, []).append(company)
         for host in hosts:
