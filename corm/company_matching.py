@@ -64,16 +64,11 @@ SHARED_PLATFORM_HOSTS = frozenset(
     ).split()
 )
 
-# A dotted name is read as a domain when it starts with "www." or ends in one of
-# these, or in a two-letter country code that is not in NOT_COUNTRY_CODES.
-# Otherwise its dots are dropped, so "Node.js" is "nodejs" and not "node".
-GENERIC_TLDS = frozenset(("com", "org", "net", "io", "co"))
-
-# Two-letter endings that, in a name, are far more likely to be a file
-# extension or a language than a country.
-NOT_COUNTRY_CODES = frozenset(
-    ("js", "ts", "py", "rb", "rs", "pl", "md", "sh", "cs", "fs", "go")
-)
+# A dotted name is read as a domain only when it starts with "www." or ends in
+# one of these, or in one of these and a country code, as example.co.uk does.
+# Otherwise its dots are dropped, so "Node.js" is "nodejs" and not "node", and
+# "Socket.io" is "socketio".
+NAME_TLDS = frozenset(("com", "org", "net", "co"))
 
 # Keys shorter than this are never compared: short names collide too easily.
 MIN_KEY_LENGTH = 4
@@ -115,8 +110,10 @@ def _is_domain_name(folded):
         return False
     if folded.startswith("www."):
         return True
-    tld = folded.rsplit(".", 1)[-1]
-    return tld in GENERIC_TLDS or (len(tld) == 2 and tld not in NOT_COUNTRY_CODES)
+    labels = folded.split(".")
+    if labels[-1] in NAME_TLDS:
+        return True
+    return len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in NAME_TLDS
 
 
 def _registered_labels(host):
