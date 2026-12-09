@@ -13,7 +13,16 @@ from django.contrib import messages
 import requests
 import json
 
-USER_AGENT_STRING = "web:com.savannahcrm:1.1 (by /u/mhall119)"
+# Reddit asks for "<platform>:<app id>:<version> (by /u/<reddit username>)" and may
+# throttle or block generic agents. Set REDDIT_USER_AGENT to name the Reddit app this
+# installation registered and the Reddit account that runs it, for example
+# "web:org.example.savannah:1.1 (by /u/your-reddit-username)".
+DEFAULT_USER_AGENT = "web:savannah-crm:1.1"
+
+
+def user_agent():
+    return getattr(settings, 'REDDIT_USER_AGENT', None) or DEFAULT_USER_AGENT
+
 AUTHORIZATION_BASE_URL = 'https://www.reddit.com/api/v1/authorize'
 TOKEN_URL = 'https://www.reddit.com/api/v1/access_token'
 REFRESH_URL = 'https://www.reddit.com/api/v1/access_token'
@@ -57,7 +66,7 @@ def callback(request):
 
     try:
         ua_header = {
-            'User-Agent': USER_AGENT_STRING
+            'User-Agent': user_agent()
         }
         token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), auth=HTTPBasicAuth(client_id, client_secret), headers=ua_header)
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.reddit", server="https://www.reddit.com", defaults={"auth_secret": token['access_token'], "auth_refresh": token.get('refresh_token', None)})
@@ -89,7 +98,7 @@ def refresh_auth(source):
         client = OAuth2Session(client_id)
 
         ua_header = {
-            'User-Agent': USER_AGENT_STRING
+            'User-Agent': user_agent()
         }
         new_token = client.refresh_token(REFRESH_URL, refresh_token=user_cred.auth_refresh, auth=HTTPBasicAuth(client_id, client_secret), headers=ua_header)
         user_cred.auth_secret = new_token.get('access_token')
@@ -138,7 +147,7 @@ class RedditPlugin(BasePlugin):
         source = refresh_auth(source)
         channels = []
         auth_headers = {
-            'User-Agent': USER_AGENT_STRING,
+            'User-Agent': user_agent(),
             "Authorization": "bearer %s" % source.auth_secret
         }
         if search is not None:
@@ -178,7 +187,7 @@ class RedditImporter(PluginImporter):
         super().__init__(refresh_auth(source))
         self.TIMESTAMP_FORMAT = '%Y-%m-%dT%H:%M:%S.%fZ'
         self.API_HEADERS =  {
-            'User-Agent': USER_AGENT_STRING,
+            'User-Agent': user_agent(),
             'Authorization': 'bearer %s' % source.auth_secret,
         }
         self._users = dict()

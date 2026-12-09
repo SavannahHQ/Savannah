@@ -14,8 +14,28 @@ from django.http import HttpResponse
 import hmac
 import requests
 
-AUTHORIZATION_BASE_URL = 'https://slack.com/oauth/authorize'
-TOKEN_URL = 'https://slack.com/api/oauth.access'
+# Slack's v2 OAuth flow. Slack stopped accepting new classic apps on 4 June 2024,
+# and an app registered since then can only be installed this way.
+AUTHORIZATION_BASE_URL = 'https://slack.com/oauth/v2/authorize'
+TOKEN_URL = 'https://slack.com/api/oauth.v2.access'
+
+# Savannah reads conversations and members as the user who installs the app, as it
+# did with the classic flow, so it sees every channel that user can see without the
+# app having to be invited to each one. These are the app's "User Token Scopes".
+USER_SCOPES = [
+    'channels:history',
+    'channels:read',
+    'users:read',
+    'users:read.email',
+    'groups:read',
+    'groups:history',
+    'team:read',
+]
+# Message shortcuts need "commands", which the v2 flow only grants as a bot scope:
+# the app's "Bot Token Scopes". The bot token it brings is not stored.
+BOT_SCOPES = [
+    'commands',
+]
 CONVERSATIONS_URL = 'https://slack.com/api/conversations.history?channel=%(channel)s&cursor=%(cursor)s&oldest=%(oldest)s'
 CONVERSATION_LOOKUP = 'https://slack.com/api/conversations.history?channel=%(channel)s&latest=%(ts)s&limit=1&inclusive=1'
 THREAD_URL = 'https://slack.com/api/conversations.replies?channel=%(channel)s&ts=%(thread_ts)s&cursor=%(cursor)s&oldest=%(oldest)s'
@@ -26,19 +46,9 @@ TEAM_INFO = 'https://slack.com/api/team.info?team=%(team_id)s'
 def authenticate(request):
     community = get_object_or_404(Community, id=request.session.get('community'))
     client_id = settings.SLACK_CLIENT_ID
-    slack_auth_scope = [
-        'channels:history',
-        'channels:read',
-        'users:read',
-        'users:read.email',
-        'groups:read',
-        'groups:history',
-        'team:read',
-        'commands',
-    ]
     callback_uri = request.build_absolute_uri(reverse('slack_callback'))
-    client = OAuth2Session(client_id, scope=slack_auth_scope, redirect_uri=callback_uri)
-    authorization_url, state = client.authorization_url(AUTHORIZATION_BASE_URL)
+    client = OAuth2Session(client_id, scope=','.join(BOT_SCOPES), redirect_uri=callback_uri)
+    authorization_url, state = client.authorization_url(AUTHORIZATION_BASE_URL, user_scope=','.join(USER_SCOPES))
     url = urlparse(authorization_url)
 
     # State is used to prevent CSRF, keep this for later.
@@ -59,8 +69,15 @@ def callback(request):
 
     try:
         token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), client_secret=client_secret)
-        cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.slack", server=request.session['oauth_slack_instance'], defaults={"auth_id": token['user_id'], "auth_secret": token['access_token']})
-        source, created = Source.objects.update_or_create(community=community, auth_id=token['team_id'], connector="corm.plugins.slack", defaults={'name':token['team_name'], 'icon_name': 'fab fa-slack', 'auth_secret': token['access_token'], 'server':request.session['oauth_slack_instance']})
+        # The v2 answer puts the token Savannah reads with, a user token like the
+        # classic flow's, under authed_user. The top-level token is the bot's.
+        authed_user = token.get('authed_user') or {}
+        user_token = authed_user.get('access_token')
+        if not user_token:
+            raise RuntimeError('Slack did not grant the user scopes Savannah needs')
+        team = token['team']
+        cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.slack", server=request.session['oauth_slack_instance'], defaults={"auth_id": authed_user['id'], "auth_secret": user_token})
+        source, created = Source.objects.update_or_create(community=community, auth_id=team['id'], connector="corm.plugins.slack", defaults={'name':team['name'], 'icon_name': 'fab fa-slack', 'auth_secret': user_token, 'server':request.session['oauth_slack_instance']})
         if created:
             messages.success(request, 'Your Slack workspace has been connected! Pick which channels you want to track from the list below.')
         else:
