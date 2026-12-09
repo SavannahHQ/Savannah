@@ -489,6 +489,11 @@ class PluginImporter:
                 print("Importing channel: %s" % channel.name)
             full_import = self.full_import
             first_import = self.first_import
+            # The next import starts from when this one started, so that nothing
+            # posted while it runs is missed. If it fails, the next one starts from
+            # where this one did.
+            previous_last_import = channel.last_import
+            import_started = datetime.datetime.utcnow()
             try:
                 if channel.first_import is None:
                     channel.first_import = datetime.datetime.utcnow()
@@ -502,7 +507,7 @@ class PluginImporter:
                     # Because we're going a full import, set the last_imported to now to avoid the next run
                     # also trying to do a full import if this one hasn't finished yet.
                     full_import = True
-                    channel.last_import = datetime.datetime.utcnow()
+                    channel.last_import = import_started
                     channel.save()
                 if self.verbosity >= 2:
                     print("From %s since %s" % (channel.name, from_date))
@@ -523,7 +528,7 @@ class PluginImporter:
                     )
                 if channel.oldest_import is None or from_date < channel.oldest_import:
                     channel.oldest_import = from_date
-                channel.last_import = datetime.datetime.utcnow()
+                channel.last_import = import_started
                 channel.import_failed_attempts = 0
                 channel.import_failed_message = None
                 channel.save()
@@ -531,6 +536,7 @@ class PluginImporter:
                 if first_import:
                     channel.first_import = None
                     channel.oldest_import = None
+                channel.last_import = previous_last_import
                 channel.import_failed_attempts += 1
                 channel.import_failed_message = str(e)
                 if channel.import_failed_attempts >= settings.MAX_CHANNEL_IMPORT_FAILURES:
