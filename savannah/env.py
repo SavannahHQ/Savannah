@@ -8,20 +8,21 @@ instead of being guessed at.
 
 import os
 from email.utils import getaddresses
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 
-TRUE_VALUES = ('1', 'true', 'yes', 'on')
-FALSE_VALUES = ('0', 'false', 'no', 'off')
+TRUE_VALUES = ("1", "true", "yes", "on")
+FALSE_VALUES = ("0", "false", "no", "off")
 
 
 def env_str(name, default=None):
     """The variable's value with surrounding spaces removed, or default."""
-    value = os.environ.get(name, '').strip()
+    value = os.environ.get(name, "").strip()
     return value if value else default
 
 
-def env_bool(name, default):
+def env_bool(name, default=None):
     """True for 1, true, yes or on and False for 0, false, no or off, in any case."""
     value = env_str(name)
     if value is None:
@@ -50,12 +51,35 @@ def env_int(name, default):
         ) from None
 
 
-def env_list(name, default=()):
+def env_list(name):
     """The variable split at commas, each item stripped, empty items left out."""
     value = env_str(name)
     if value is None:
-        return list(default)
-    return [item.strip() for item in value.split(',') if item.strip()]
+        return []
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def env_origin_hosts(name):
+    """The host names of the variable's comma separated origins.
+
+    Each item may be a host name (savannah.example.org, .example.org) or an origin
+    (https://savannah.example.org/). The scheme and a trailing slash are removed; a
+    path is refused, since an origin has none.
+    """
+    hosts = []
+    for item in env_list(name):
+        if "://" in item:
+            origin = urlsplit(item)
+            host, rest = origin.netloc, origin.path + origin.query + origin.fragment
+        else:
+            host, _, rest = item.partition("/")
+        if not host or rest.strip("/") or "?" in item or "#" in item:
+            raise ImproperlyConfigured(
+                "The environment variable %s contains %r. Give origins such as "
+                "https://savannah.example.org, without a path." % (name, item)
+            )
+        hosts.append(host)
+    return hosts
 
 
 def env_addresses(name):
@@ -63,8 +87,11 @@ def env_addresses(name):
     value = env_str(name)
     if value is None:
         return []
-    addresses = getaddresses([value])
-    if not all('@' in address for _, address in addresses):
+    # Empty items are left out, as env_list does. Joining the others again keeps the
+    # commas inside quoted names.
+    items = [item for item in value.split(",") if item.strip()]
+    addresses = getaddresses([",".join(items)])
+    if not all("@" in address for _, address in addresses):
         raise ImproperlyConfigured(
             "The environment variable %s is %r. Set it to email addresses separated "
             "by commas, each written as name@example.org or Name <name@example.org>."

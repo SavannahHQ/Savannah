@@ -4,28 +4,63 @@ import datetime
 import json
 
 import pytest
-
+from conftest import run_python
 from django.core.exceptions import ImproperlyConfigured
 
-from conftest import run_python
 from corm.models import Channel, Source
 from corm.plugins.rss import RssImporter
-from savannah.env import env_addresses, env_bool, env_int, env_list, env_str
+from savannah.env import (
+    env_addresses,
+    env_bool,
+    env_int,
+    env_list,
+    env_origin_hosts,
+    env_str,
+)
 
 # Every variable the settings read, so that each test starts from none of them being
 # set, whatever the environment the suite runs in has.
 VARIABLES = (
-    "DJANGO_DEBUG", "DJANGO_SECRET_KEY", "DJANGO_ALLOWED_HOSTS",
-    "DJANGO_CSRF_TRUSTED_ORIGINS", "SITE_ROOT", "SITE_DOMAIN", "SITE_NAME",
-    "SYSTEM_USER", "FONTAWESOME_KIT_URL", "MAX_IMPORT_HISTORY_DAYS",
-    "DATABASE_HOST", "DATABASE_PORT", "DATABASE_NAME", "DATABASE_USER",
-    "DATABASE_PASSWORD", "DATABASE_CONN_MAX_AGE", "STATIC_ROOT", "MEDIA_ROOT",
-    "EMAIL_BACKEND", "EMAIL_HOST", "EMAIL_PORT", "EMAIL_HOST_USER",
-    "EMAIL_HOST_PASSWORD", "EMAIL_USE_TLS", "EMAIL_USE_SSL", "DEFAULT_FROM_EMAIL",
-    "SERVER_EMAIL", "ADMINS", "SECURE_HSTS_SECONDS", "SECURE_HSTS_INCLUDE_SUBDOMAINS",
-    "SECURE_HSTS_PRELOAD", "SECURE_SSL_REDIRECT", "LOG_LEVEL", "SLACK_CLIENT_ID",
-    "DISCORD_CLIENT_ID", "STACKEXCHANGE_CLIENT_KEY", "GOOGLE_ANALYTICS_ID",
-    "STRIPE_LIVE_MODE", "REDDIT_USER_AGENT", "SAVANAH_NEWSLETTER",
+    "DJANGO_DEBUG",
+    "DJANGO_SECRET_KEY",
+    "DJANGO_ALLOWED_HOSTS",
+    "DJANGO_CSRF_TRUSTED_ORIGINS",
+    "SITE_ROOT",
+    "SITE_DOMAIN",
+    "SITE_NAME",
+    "SYSTEM_USER",
+    "FONTAWESOME_KIT_URL",
+    "MAX_IMPORT_HISTORY_DAYS",
+    "DATABASE_HOST",
+    "DATABASE_PORT",
+    "DATABASE_NAME",
+    "DATABASE_USER",
+    "DATABASE_PASSWORD",
+    "DATABASE_CONN_MAX_AGE",
+    "STATIC_ROOT",
+    "MEDIA_ROOT",
+    "EMAIL_BACKEND",
+    "EMAIL_HOST",
+    "EMAIL_PORT",
+    "EMAIL_HOST_USER",
+    "EMAIL_HOST_PASSWORD",
+    "EMAIL_USE_TLS",
+    "EMAIL_USE_SSL",
+    "DEFAULT_FROM_EMAIL",
+    "SERVER_EMAIL",
+    "ADMINS",
+    "SECURE_HSTS_SECONDS",
+    "SECURE_HSTS_INCLUDE_SUBDOMAINS",
+    "SECURE_HSTS_PRELOAD",
+    "SECURE_SSL_REDIRECT",
+    "LOG_LEVEL",
+    "SLACK_CLIENT_ID",
+    "DISCORD_CLIENT_ID",
+    "STACKEXCHANGE_CLIENT_KEY",
+    "GOOGLE_ANALYTICS_ID",
+    "STRIPE_LIVE_MODE",
+    "SAVANAH_NEWSLETTER",
+    "SLACK_THREAD_LOOKBACK_DAYS",
 )
 MISSING = "<not set>"
 
@@ -57,7 +92,7 @@ def read_settings(*names, **environment):
 
 PRODUCTION = {
     "DJANGO_DEBUG": "false",
-    "DJANGO_SECRET_KEY": "a-long-random-value-for-the-tests",
+    "DJANGO_SECRET_KEY": "tests-only-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEFG",
     "DJANGO_ALLOWED_HOSTS": "savannah.example.org",
 }
 
@@ -119,7 +154,6 @@ def test_env_int(monkeypatch):
 def test_env_list(monkeypatch):
     monkeypatch.delenv("SAVANNAH_TEST_VALUE", raising=False)
     assert env_list("SAVANNAH_TEST_VALUE") == []
-    assert env_list("SAVANNAH_TEST_VALUE", ["localhost"]) == ["localhost"]
 
     monkeypatch.setenv("SAVANNAH_TEST_VALUE", " a.example.org, ,b.example.org ,")
     assert env_list("SAVANNAH_TEST_VALUE") == ["a.example.org", "b.example.org"]
@@ -139,9 +173,46 @@ def test_env_addresses(monkeypatch):
         ("", "alan@example.org"),
     ]
 
+    monkeypatch.setenv("SAVANNAH_TEST_VALUE", " , ada@example.org, ,")
+    assert env_addresses("SAVANNAH_TEST_VALUE") == [("", "ada@example.org")]
+
     monkeypatch.setenv("SAVANNAH_TEST_VALUE", "Ada Lovelace")
-    with pytest.raises(ImproperlyConfigured, match="email addresses separated by commas"):
+    with pytest.raises(
+        ImproperlyConfigured, match="email addresses separated by commas"
+    ):
         env_addresses("SAVANNAH_TEST_VALUE")
+
+
+def test_env_origin_hosts(monkeypatch):
+    """Django 3.2 compares host names, so origins are reduced to theirs."""
+    monkeypatch.delenv("SAVANNAH_TEST_VALUE", raising=False)
+    assert env_origin_hosts("SAVANNAH_TEST_VALUE") == []
+
+    monkeypatch.setenv(
+        "SAVANNAH_TEST_VALUE",
+        "https://forms.example.org/, http://a.example.org:8080, .example.net, b.example.org/",
+    )
+    assert env_origin_hosts("SAVANNAH_TEST_VALUE") == [
+        "forms.example.org",
+        "a.example.org:8080",
+        ".example.net",
+        "b.example.org",
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://forms.example.org/login",
+        "forms.example.org/login",
+        "https://forms.example.org/?next=/",
+        "https://",
+    ],
+)
+def test_env_origin_hosts_refuses_paths(monkeypatch, value):
+    monkeypatch.setenv("SAVANNAH_TEST_VALUE", value)
+    with pytest.raises(ImproperlyConfigured, match="without a path"):
+        env_origin_hosts("SAVANNAH_TEST_VALUE")
 
 
 # The settings
@@ -149,16 +220,37 @@ def test_env_addresses(monkeypatch):
 
 def test_without_variables_the_development_defaults_stay():
     values = read_settings(
-        "DEBUG", "ALLOWED_HOSTS", "SITE_ROOT", "SITE_DOMAIN", "SITE_NAME", "SYSTEM_USER",
-        "MAX_IMPORT_HISTORY_DAYS", "DATABASES", "STATIC_ROOT", "MEDIA_ROOT",
-        "EMAIL_BACKEND", "EMAIL_HOST", "EMAIL_PORT", "DEFAULT_FROM_EMAIL", "SERVER_EMAIL",
-        "ADMINS", "SECURE_PROXY_SSL_HEADER", "SESSION_COOKIE_SECURE", "LOGGING",
-        "SLACK_CLIENT_ID", "DISCORD_CLIENT_ID", "SALESFORCE_PACKAGE_URL",
-        "SAVANAH_NEWSLETTER", "REDDIT_USER_AGENT", "GOOGLE_ANALYTICS_ID", "SECRET_KEY",
+        "DEBUG",
+        "ALLOWED_HOSTS",
+        "SITE_ROOT",
+        "SITE_DOMAIN",
+        "SITE_NAME",
+        "SYSTEM_USER",
+        "MAX_IMPORT_HISTORY_DAYS",
+        "DATABASES",
+        "STATIC_ROOT",
+        "MEDIA_ROOT",
+        "EMAIL_BACKEND",
+        "EMAIL_HOST",
+        "EMAIL_PORT",
+        "DEFAULT_FROM_EMAIL",
+        "SERVER_EMAIL",
+        "ADMINS",
+        "SECURE_PROXY_SSL_HEADER",
+        "SESSION_COOKIE_SECURE",
+        "LOGGING",
+        "SLACK_CLIENT_ID",
+        "DISCORD_CLIENT_ID",
+        "SALESFORCE_PACKAGE_URL",
+        "SAVANAH_NEWSLETTER",
+        "SLACK_THREAD_LOOKBACK_DAYS",
+        "GOOGLE_ANALYTICS_ID",
+        "SECRET_KEY",
     )
 
     assert values["DEBUG"] is True
-    assert values["SECRET_KEY"]
+    # The development key, marked so that check --deploy reports it.
+    assert values["SECRET_KEY"].startswith("django-insecure-")
     assert values["ALLOWED_HOSTS"] == []
     assert values["SITE_ROOT"] == "https://savannahcrm.com"
     assert values["SITE_DOMAIN"] == "savannahcrm.com"
@@ -184,13 +276,13 @@ def test_without_variables_the_development_defaults_stay():
     assert values["DISCORD_CLIENT_ID"] is None
     assert values["SALESFORCE_PACKAGE_URL"] is None
     assert values["SAVANAH_NEWSLETTER"] is None
-    assert values["REDDIT_USER_AGENT"] == "web:com.savannahcrm:1.1 (by /u/mhall119)"
+    assert values["SLACK_THREAD_LOOKBACK_DAYS"] == 1
     # Looked up with a default of its own, so it is left out.
     assert values["GOOGLE_ANALYTICS_ID"] == MISSING
 
 
 def test_production_needs_a_secret_key():
-    """With debug off Savannah refuses to start on the key published in the repository."""
+    """With debug off Savannah refuses to start without a secret key of its own."""
     environment = {**PRODUCTION, "DJANGO_SECRET_KEY": None}
 
     result = load_settings("SECRET_KEY", **environment)
@@ -207,16 +299,92 @@ def test_an_empty_secret_key_is_not_a_secret_key():
     assert "DJANGO_SECRET_KEY is not set" in result.stderr
 
 
+def test_the_published_development_key_is_refused(settings):
+    result = load_settings(
+        "SECRET_KEY",
+        **{**PRODUCTION, "DJANGO_SECRET_KEY": settings.DEVELOPMENT_SECRET_KEY},
+    )
+
+    assert result.returncode != 0
+    assert "DJANGO_SECRET_KEY is the development key" in result.stderr
+
+
+def test_with_debug_on_a_public_host_needs_a_secret_key():
+    """Debug left on is not enough to serve a real host name on the published key."""
+    result = load_settings("SECRET_KEY", DJANGO_ALLOWED_HOSTS="savannah.example.org")
+
+    assert result.returncode != 0
+    assert "DJANGO_ALLOWED_HOSTS names a host other than this computer" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "hosts", ["localhost", "127.0.0.1,[::1]", ".localhost", "testserver"]
+)
+def test_with_debug_on_local_hosts_may_use_the_development_key(hosts):
+    values = read_settings("DEBUG", "SECRET_KEY", DJANGO_ALLOWED_HOSTS=hosts)
+
+    assert values["DEBUG"] is True
+    assert values["SECRET_KEY"].startswith("django-insecure-")
+
+
+def deploy_check(**environment):
+    """Run 'manage.py check --deploy' the way an administrator would."""
+    return run_python(
+        "manage.py",
+        "check",
+        "--deploy",
+        **{
+            **{name: None for name in VARIABLES},
+            "DJANGO_SETTINGS_MODULE": "savannah.settings",
+            "BILLING_ENABLED": "false",
+            **environment,
+        },
+    )
+
+
+def test_deploy_check_passes_the_production_settings():
+    """Debug, the key, the hosts and the cookies all pass Django's deployment checks."""
+    result = deploy_check(**PRODUCTION)
+
+    assert result.returncode == 0, result.stderr
+    output = result.stdout + result.stderr
+    for check in ("W009", "W012", "W016", "W018", "W020"):
+        assert f"security.{check}" not in output
+
+
+def test_deploy_check_reports_the_development_key_however_settings_are_layered(
+    tmp_path,
+):
+    """A settings module that turns debug off itself still runs on a key Django flags."""
+    (tmp_path / "deployment_settings.py").write_text(
+        "from savannah.settings import *\n"
+        "DEBUG = False\n"
+        "ALLOWED_HOSTS = ['savannah.example.org']\n"
+    )
+
+    result = deploy_check(
+        PYTHONPATH=str(tmp_path), DJANGO_SETTINGS_MODULE="deployment_settings"
+    )
+
+    assert "security.W009" in result.stdout + result.stderr
+
+
 def test_production_settings():
     values = read_settings(
-        "DEBUG", "SECRET_KEY", "ALLOWED_HOSTS", "SECURE_PROXY_SSL_HEADER",
-        "SESSION_COOKIE_SECURE", "CSRF_COOKIE_SECURE", "SECURE_HSTS_SECONDS",
-        "SECURE_SSL_REDIRECT", "LOGGING",
+        "DEBUG",
+        "SECRET_KEY",
+        "ALLOWED_HOSTS",
+        "SECURE_PROXY_SSL_HEADER",
+        "SESSION_COOKIE_SECURE",
+        "CSRF_COOKIE_SECURE",
+        "SECURE_HSTS_SECONDS",
+        "SECURE_SSL_REDIRECT",
+        "LOGGING",
         **PRODUCTION,
     )
 
     assert values["DEBUG"] is False
-    assert values["SECRET_KEY"] == "a-long-random-value-for-the-tests"
+    assert values["SECRET_KEY"] == PRODUCTION["DJANGO_SECRET_KEY"]
     assert values["ALLOWED_HOSTS"] == ["savannah.example.org"]
     assert values["SECURE_PROXY_SSL_HEADER"] == ["HTTP_X_FORWARDED_PROTO", "https"]
     assert values["SESSION_COOKIE_SECURE"] is True
@@ -264,7 +432,9 @@ def test_behind_the_proxy_callback_urls_have_the_scheme_the_proxy_received(schem
 
 def test_production_options():
     values = read_settings(
-        "SECURE_HSTS_SECONDS", "SECURE_HSTS_INCLUDE_SUBDOMAINS", "LOGGING",
+        "SECURE_HSTS_SECONDS",
+        "SECURE_HSTS_INCLUDE_SUBDOMAINS",
+        "LOGGING",
         **PRODUCTION,
         SECURE_HSTS_SECONDS="3600",
         SECURE_HSTS_INCLUDE_SUBDOMAINS="true",
@@ -276,6 +446,15 @@ def test_production_options():
     assert values["LOGGING"]["root"]["level"] == "WARNING"
 
 
+def test_http_libraries_stay_at_warning():
+    """They log headers and tokens at DEBUG, so LOG_LEVEL does not lower them."""
+    values = read_settings("LOGGING", **PRODUCTION, LOG_LEVEL="DEBUG")
+
+    assert values["LOGGING"]["root"]["level"] == "DEBUG"
+    for name in ("urllib3", "requests_oauthlib", "oauthlib"):
+        assert values["LOGGING"]["loggers"][name]["level"] == "WARNING"
+
+
 def test_an_unknown_log_level_is_refused():
     result = load_settings("LOGGING", **PRODUCTION, LOG_LEVEL="loud")
 
@@ -285,14 +464,19 @@ def test_an_unknown_log_level_is_refused():
 
 def test_site_and_hosts():
     values = read_settings(
-        "SITE_ROOT", "SITE_DOMAIN", "SITE_NAME", "SYSTEM_USER", "ALLOWED_HOSTS",
+        "SITE_ROOT",
+        "SITE_DOMAIN",
+        "SITE_NAME",
+        "SYSTEM_USER",
+        "ALLOWED_HOSTS",
         "CSRF_TRUSTED_ORIGINS",
+        DJANGO_SECRET_KEY=PRODUCTION["DJANGO_SECRET_KEY"],
         SITE_ROOT="https://savannah.example.org",
         SITE_DOMAIN="savannah.example.org",
         SITE_NAME="Example community",
         SYSTEM_USER="savannah",
         DJANGO_ALLOWED_HOSTS="savannah.example.org, localhost",
-        DJANGO_CSRF_TRUSTED_ORIGINS="https://forms.example.org,.example.net",
+        DJANGO_CSRF_TRUSTED_ORIGINS="https://forms.example.org/,.example.net",
     )
 
     assert values["SITE_ROOT"] == "https://savannah.example.org"
@@ -328,8 +512,15 @@ def test_database():
 
 def test_email():
     values = read_settings(
-        "EMAIL_HOST", "EMAIL_PORT", "EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD",
-        "EMAIL_USE_TLS", "EMAIL_USE_SSL", "DEFAULT_FROM_EMAIL", "SERVER_EMAIL", "ADMINS",
+        "EMAIL_HOST",
+        "EMAIL_PORT",
+        "EMAIL_HOST_USER",
+        "EMAIL_HOST_PASSWORD",
+        "EMAIL_USE_TLS",
+        "EMAIL_USE_SSL",
+        "DEFAULT_FROM_EMAIL",
+        "SERVER_EMAIL",
+        "ADMINS",
         EMAIL_HOST="smtp.example.org",
         EMAIL_PORT="587",
         EMAIL_HOST_USER="savannah",
@@ -370,14 +561,18 @@ def test_storage_paths():
 
 def test_connector_settings_have_the_variables_names():
     values = read_settings(
-        "SLACK_CLIENT_ID", "DISCORD_CLIENT_ID", "STACKEXCHANGE_CLIENT_KEY",
-        "GOOGLE_ANALYTICS_ID", "STRIPE_LIVE_MODE", "REDDIT_USER_AGENT",
+        "SLACK_CLIENT_ID",
+        "DISCORD_CLIENT_ID",
+        "STACKEXCHANGE_CLIENT_KEY",
+        "GOOGLE_ANALYTICS_ID",
+        "STRIPE_LIVE_MODE",
+        "SLACK_THREAD_LOOKBACK_DAYS",
         SLACK_CLIENT_ID="slack-id",
         DISCORD_CLIENT_ID="discord-id",
         STACKEXCHANGE_CLIENT_KEY="stackexchange-key",
         GOOGLE_ANALYTICS_ID="G-EXAMPLE",
         STRIPE_LIVE_MODE="false",
-        REDDIT_USER_AGENT="web:org.example.savannah:1.0 (by /u/example)",
+        SLACK_THREAD_LOOKBACK_DAYS="3",
     )
 
     assert values == {
@@ -386,7 +581,7 @@ def test_connector_settings_have_the_variables_names():
         "STACKEXCHANGE_CLIENT_KEY": "stackexchange-key",
         "GOOGLE_ANALYTICS_ID": "G-EXAMPLE",
         "STRIPE_LIVE_MODE": False,
-        "REDDIT_USER_AGENT": "web:org.example.savannah:1.0 (by /u/example)",
+        "SLACK_THREAD_LOOKBACK_DAYS": 3,
     }
 
 
@@ -413,7 +608,7 @@ def test_first_import_goes_back_max_import_history_days(acme, settings, monkeypa
         name="Blog",
         server="https://blog.example.com/feed.xml",
     )
-    channel = Channel.objects.create(
+    Channel.objects.create(
         source=source, name="Blog", origin_id="https://blog.example.com/feed.xml"
     )
     requested = []

@@ -95,8 +95,8 @@ For production, set at least:
 
 | Variable | Default | |
 | --- | --- | --- |
-| `DJANGO_DEBUG` | `true` | Set it to `false`. That also makes Savannah trust `X-Forwarded-Proto` from the proxy in front of it, which has to terminate HTTPS and set that header, send cookies over HTTPS only and log to standard output. |
-| `DJANGO_SECRET_KEY` | a published development key | Required when `DJANGO_DEBUG` is false: Savannah does not start without it. |
+| `DJANGO_DEBUG` | `true` | Set it to `false`. That also makes Savannah trust `X-Forwarded-Proto` from the proxy in front of it, send cookies over HTTPS only and log to standard output. |
+| `DJANGO_SECRET_KEY` | a published development key | Required when `DJANGO_DEBUG` is false, and when `DJANGO_ALLOWED_HOSTS` names any host other than this computer: Savannah does not start without it. It may not be the published development key. |
 | `DJANGO_ALLOWED_HOSTS` | none | Host names Savannah answers to, separated by commas. |
 | `SITE_ROOT`, `SITE_DOMAIN`, `SITE_NAME` | `https://savannahcrm.com`, `savannahcrm.com`, `Savannah CRM` | The address Savannah is reached at, with no slash at the end, its host name, and the name shown in pages and emails. |
 | `DATABASE_HOST` | none | Setting it makes Savannah use PostgreSQL instead of SQLite, with `DATABASE_PORT` (`5432`), `DATABASE_NAME` (`savannah`), `DATABASE_USER` (`savannah`), `DATABASE_PASSWORD` and `DATABASE_CONN_MAX_AGE` (`0` seconds). |
@@ -109,13 +109,16 @@ Also available:
 - `DJANGO_CSRF_TRUSTED_ORIGINS`: other sites whose forms may post to Savannah, separated by commas.
 - `STATIC_ROOT` and `MEDIA_ROOT` (`./static/` and `./media/`): where `collectstatic` puts static files and where uploads are stored.
 - `MAX_IMPORT_HISTORY_DAYS` (`180`): how many days back a channel's first import goes.
-- `LOG_LEVEL` (`INFO`): the level logged to standard output when `DJANGO_DEBUG` is false.
+- `LOG_LEVEL` (`INFO`): the level logged to standard output when `DJANGO_DEBUG` is false. Third-party HTTP libraries log credentials at DEBUG, so they are kept at WARNING whatever this says.
 - `SECURE_HSTS_SECONDS` (`0`, which sends no HSTS header), `SECURE_HSTS_INCLUDE_SUBDOMAINS`, `SECURE_HSTS_PRELOAD` and `SECURE_SSL_REDIRECT` (all `false`): used only when `DJANGO_DEBUG` is false. Try HSTS with a few minutes before setting a long time, because browsers that have seen it refuse plain HTTP until it runs out.
-- The connectors' OAuth applications, each in the variable of the same name as its setting: `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITLAB_CLIENT_ID`, `GITLAB_CLIENT_SECRET`, `DISCORD_CLIENT_ID`, `DISCORD_APP_SECRET`, `DISCORD_BOT_SECRET`, `FACEBOOK_CLIENT_ID`, `FACEBOOK_CLIENT_SECRET`, `MEETUP_CLIENT_ID`, `MEETUP_CLIENT_SECRET`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `STACKEXCHANGE_CLIENT_ID`, `STACKEXCHANGE_CLIENT_KEY`, `STACKEXCHANGE_CLIENT_SECRET`, `TWITTER_CLIENT_ID`, `TWITTER_CLIENT_SECRET`, `SALESFORCE_CLIENT_ID`, `SALESFORCE_CLIENT_SECRET` and `SALESFORCE_PACKAGE_URL`. A connector whose settings are not set is not available. `REDDIT_USER_AGENT` is the User-Agent sent to Reddit, which asks each installation to use its own.
+- The connectors' OAuth applications, each in the variable of the same name as its setting: `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITLAB_CLIENT_ID`, `GITLAB_CLIENT_SECRET`, `DISCORD_CLIENT_ID`, `DISCORD_APP_SECRET`, `DISCORD_BOT_SECRET`, `FACEBOOK_CLIENT_ID`, `FACEBOOK_CLIENT_SECRET`, `MEETUP_CLIENT_ID`, `MEETUP_CLIENT_SECRET`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `STACKEXCHANGE_CLIENT_ID`, `STACKEXCHANGE_CLIENT_KEY`, `STACKEXCHANGE_CLIENT_SECRET`, `TWITTER_CLIENT_ID`, `TWITTER_CLIENT_SECRET`, `SALESFORCE_CLIENT_ID`, `SALESFORCE_CLIENT_SECRET` and `SALESFORCE_PACKAGE_URL`. A connector whose settings are not set is still listed, but connecting it fails until they are set.
+- `SLACK_THREAD_LOOKBACK_DAYS` (`1`): how many days before the import window a Slack thread may have started and still have its new replies imported.
 - `GOOGLE_ANALYTICS_ID`, `FONTAWESOME_KIT_URL`, `SAVANAH_NEWSLETTER` and `SYSTEM_USER` (`admin`).
 - With billing on, dj-stripe's and the billing pages' Stripe settings: `STRIPE_LIVE_MODE`, `STRIPE_LIVE_SECRET_KEY`, `STRIPE_LIVE_PUBLIC_KEY`, `STRIPE_TEST_SECRET_KEY`, `STRIPE_TEST_PUBLIC_KEY`, `DJSTRIPE_WEBHOOK_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_PUBLIC_KEY` and `STRIPE_PRODUCT_ID`.
 
-A settings module that starts with `from savannah.settings import *` can still change any of these after it.
+Savannah has to run behind a proxy that terminates HTTPS and sets `X-Forwarded-Proto` itself, replacing any value a client sent. Savannah takes that header's word for whether a request came over HTTPS, so do not publish the application's own port: every request has to come through the proxy.
+
+A settings module that starts with `from savannah.settings import *` can change other settings after it, but `DJANGO_DEBUG`, and with it the secure cookies and the proxy header, has to come from the environment: they are decided when `savannah/settings.py` reads it.
 
 ## Running without billing
 
