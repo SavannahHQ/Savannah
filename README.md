@@ -87,6 +87,19 @@ To auto-tag conversations & contributions, run:
 ./env/bin/python manage.py tag_contributions
 ```
 
+### Suggestions
+
+`./env/bin/python manage.py make_suggestions` (optionally with `--community <id>`) looks for maintenance Savannah can suggest to a community's managers, and tells them when it finds some. Each kind can be turned off in the community's settings.
+
+With company suggestions turned on, it also suggests merging companies that look like the same organisation, and the Companies page links to them. Two companies are suggested for a merge when:
+
+- they share an email domain, compared without regard to case and ignoring `www.`;
+- their websites are on the same host, ignoring `www.` (when a website has a path, its first part has to match too, so `github.com/acme` and `github.com/globex` are different websites);
+- their names are the same once normalised: compared without case or accents, without punctuation or spaces, without legal suffixes such as Inc, Ltd, GmbH or SA, and without `www.` and the top-level domain when a name is a domain. "Initech", "initech" and "Initech, Inc." are the same name. Generic words such as "Marketing" or "Automation" are also trimmed from the end of a name while at least two words remain, so "Initech Marketing Automation" matches "initechmarketing";
+- or one company's normalised name is another company's domain name without its top-level domain, as "Initech" is for `initech.com`.
+
+Public email domains (`PUBLIC_EMAIL_DOMAINS` in the settings, such as `gmail.com`) never count, names shorter than four characters once normalised are never compared, and one name merely containing another, such as "Acme" and "Acme Labs", is not a match. The company with more members is kept, then the one with more domains, then the older one. A pair that has been suggested before, whether accepted, rejected or still waiting, is not suggested again. The rules are in `corm/company_matching.py`.
+
 ## Running without billing
 
 Set the environment variable `BILLING_ENABLED=false` for every process that runs Savannah: the web server, `manage.py` and the scheduled commands. `0`, `no` and `off` mean the same; `true`, `1`, `yes` and `on` turn billing on, as does leaving the variable unset or empty; anything else is refused. Set it in the environment and not by assigning `BILLING_ENABLED` in a settings module, because `savannah/settings.py` decides which apps to load when it reads the variable. If a settings module assigns a different value, Savannah stops at start with a message that says so.
