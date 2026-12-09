@@ -8,6 +8,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
+from corm.bots import looks_like_bot
 from corm.plugins import BasePlugin, PluginImporter
 from corm.models import *
 from frontendv2.views import SavannahView
@@ -232,7 +233,7 @@ class GitlabImporter(PluginImporter):
 
         thread_author = issue.get('author')
         thread_user_id = thread_author.get('web_url')
-        thread_speaker = self.make_member(origin_id=thread_user_id, channel=channel, detail=thread_author.get('username'), tstamp=thread_tstamp, avatar_url=thread_author.get('avatar_url'), name=thread_author.get('name'), speaker=True)
+        thread_speaker = self.make_member(origin_id=thread_user_id, channel=channel, detail=thread_author.get('username'), tstamp=thread_tstamp, avatar_url=thread_author.get('avatar_url'), name=thread_author.get('name'), speaker=True, bot=looks_like_bot(thread_author))
         participants.add(thread_speaker)
 
         thread_text = issue.get('description')
@@ -256,7 +257,7 @@ class GitlabImporter(PluginImporter):
         if comments_url == GITLAB_MR_COMMENTS:
             author = issue.get('author')
             gitlab_user_id = author.get('web_url')
-            submitter = self.make_member(origin_id=gitlab_user_id, detail=author.get('username'), channel=channel, tstamp=thread_tstamp, avatar_url=author.get('avatar_url'), name=author.get('name'), speaker=True)
+            submitter = self.make_member(origin_id=gitlab_user_id, detail=author.get('username'), channel=channel, tstamp=thread_tstamp, avatar_url=author.get('avatar_url'), name=author.get('name'), speaker=True, bot=looks_like_bot(author))
             
             contrib, created = Contribution.objects.update_or_create(origin_id=issue.get('iid'), community=source.community, source=source, defaults={'contribution_type':self.PR_CONTRIBUTION, 'channel':channel, 'author':submitter, 'timestamp':thread_tstamp, 'title':issue.get('title'), 'location':gitlab_convo_link})
             contrib.update_activity(thread.activity)
@@ -279,7 +280,7 @@ class GitlabImporter(PluginImporter):
                         convo_tstamp = self.strptime(note.get('created_at'))
                         author = note.get('author')
                         gitlab_user_id = author.get('web_url')
-                        speaker = self.make_member(origin_id=gitlab_user_id, detail=author.get('username'), channel=channel, tstamp=convo_tstamp, avatar_url=author.get('avatar_url'), name=author.get('name'), speaker=True)
+                        speaker = self.make_member(origin_id=gitlab_user_id, detail=author.get('username'), channel=channel, tstamp=convo_tstamp, avatar_url=author.get('avatar_url'), name=author.get('name'), speaker=True, bot=looks_like_bot(author))
                         participants.add(speaker)
 
                         convo_text = note.get('body')

@@ -8,6 +8,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
+from corm.bots import looks_like_bot
 from corm.plugins import BasePlugin, PluginImporter
 from corm.models import *
 from frontendv2.views import SavannahView
@@ -289,7 +290,7 @@ class GithubImporter(PluginImporter):
 
                 # Add Member
                 github_user_id = 'github.com/%s' % issue['user']['login']
-                member = self.make_member(github_user_id, channel=channel, detail=issue['user']['login'], tstamp=tstamp, name=issue['user']['login'], speaker=True)
+                member = self.make_member(github_user_id, channel=channel, detail=issue['user']['login'], tstamp=tstamp, name=issue['user']['login'], speaker=True, bot=looks_like_bot(issue['user']))
 
                 # If there are comments it's a Conversation
                 if issue.get('comments', 0) >= 0:
@@ -323,7 +324,7 @@ class GithubImporter(PluginImporter):
                         for comment in comments:
                             comment_tstamp = datetime.datetime.strptime(comment['created_at'], GITHUB_TIMESTAMP)
                             comment_user_id = 'github.com/%s' % comment['user']['login']
-                            comment_member = self.make_member(comment_user_id, channel=channel, detail=comment['user']['login'], tstamp=comment_tstamp, name=comment['user']['login'], speaker=True)
+                            comment_member = self.make_member(comment_user_id, channel=channel, detail=comment['user']['login'], tstamp=comment_tstamp, name=comment['user']['login'], speaker=True, bot=looks_like_bot(comment['user']))
                             comment_body = comment['body']
                             if comment_body is not None:
                                 comment_body = comment_body.replace("\x00", "\uFFFD")
@@ -406,8 +407,7 @@ class GithubImporter(PluginImporter):
                     review.get("state") not in GITHUB_REVIEW_STATES
                     or not review.get("submitted_at")
                     or not reviewer
-                    or reviewer.get("type") == "Bot"
-                    or reviewer["login"].lower().endswith("[bot]")
+                    or looks_like_bot(reviewer)
                     or reviewer["login"].lower() == author_login
                 ):
                     continue

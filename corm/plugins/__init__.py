@@ -6,6 +6,7 @@ import urllib
 from importlib import import_module
 from time import sleep
 from corm.models import Member, MemberWatch, Contact, Conversation, Contribution, Participant, ManagerProfile, Event, EventAttendee, Company, SourceGroup, CompanyDomains, Hyperlink
+from corm.bots import apply_bot_role, can_mark_as_bot, is_bot_login, is_known_bot
 from corm.connectors import ConnectionManager
 from corm.email import EmailMessage
 from django.conf import settings
@@ -124,7 +125,13 @@ class PluginImporter:
         self._first_import = val
     first_import = property(get_first_import, set_first_import)
 
-    def make_member(self, origin_id, detail, tstamp=None, channel=None, email_address=None, avatar_url=None, name=None, speaker=False, replace_first_seen=False):
+    def make_member(self, origin_id, detail, tstamp=None, channel=None, email_address=None, avatar_url=None, name=None, speaker=False, replace_first_seen=False, bot=False):
+        """The member with this identity, created if it is new.
+
+        Pass bot=True when the service says the account is a bot. The member is also
+        marked as a bot if the account name can only be a bot's, or the community
+        lists it as a known bot (see corm.bots).
+        """
         save_member = False
         if origin_id in self._member_cache:
             member = self._member_cache[origin_id]
@@ -181,7 +188,21 @@ class PluginImporter:
         if save_member:
             member.save()
 
+        if can_mark_as_bot(member) and (
+            bot
+            or is_bot_login(detail)
+            or is_known_bot(self.known_bots, detail, member.name)
+        ):
+            apply_bot_role(member)
+
         return member
+
+    @property
+    def known_bots(self):
+        """The community's known bots list, read once per import."""
+        if getattr(self, "_known_bots", None) is None:
+            self._known_bots = self.community.known_bot_names
+        return self._known_bots
 
     def make_hyperlink(self, link):
         if link in self._link_cache:

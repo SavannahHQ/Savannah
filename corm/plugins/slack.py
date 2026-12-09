@@ -1,3 +1,4 @@
+from corm.bots import is_slackbot
 from corm.plugins import BasePlugin, PluginImporter
 import datetime
 import re
@@ -471,7 +472,8 @@ class SlackImporter(PluginImporter):
             user_real_name = user_name
         elif 'user' in message:
             user = self.get_user(message['user'])
-            user_isbot = False
+            # Slack's own Slackbot does not have is_bot set.
+            user_isbot = user.get('is_bot', False) or is_slackbot(user.get('id'))
             user_id = user.get('id')
             user_name = user.get('name', user.get('id'))
             user_email = user.get('profile').get('email')
@@ -480,10 +482,7 @@ class SlackImporter(PluginImporter):
             print("Error: No 'user' data in message: %s" % message)
             return
         slack_user_id = "slack.com/%s" % user_id
-        speaker = self.make_member(slack_user_id, channel=channel, detail=user_name, email_address=user_email, tstamp=tstamp, speaker=True, name=user_real_name)
-        if user_isbot and speaker.role == Member.COMMUNITY:
-            speaker.role = Member.BOT
-            speaker.save()
+        speaker = self.make_member(slack_user_id, channel=channel, detail=user_name, email_address=user_email, tstamp=tstamp, speaker=True, name=user_real_name, bot=user_isbot)
 
         server = source.server or "slack.com"
         slack_convo_id = "%s/archives/%s/p%s" % (server, channel.origin_id, message.get('ts').replace(".", ""))
@@ -521,7 +520,7 @@ class SlackImporter(PluginImporter):
             try:
                 tagged_user_id = "slack.com/%s" % tagged_user
                 #tagged_contact = Contact.objects.get(origin_id=tagged_user_id, source=source)
-                tagged_member = self.make_member(tagged_user_id, tagged_user)
+                tagged_member = self.make_member(tagged_user_id, tagged_user, bot=is_slackbot(tagged_user))
                 convo_participants.add(tagged_member)
                 if thread is not None:
                     thread_participants.add(tagged_member)

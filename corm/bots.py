@@ -1,0 +1,105 @@
+"""Recognising the members of a community that are bots.
+
+A member is marked as a bot from definite signals only: a flag the platform sets
+on the account, a name format that only bot accounts can have, or a name the
+community has listed as a known bot. A name merely ending in "bot" is never
+enough, because people are called Talbot and Abbot.
+
+Detection only ever turns a Community member into a Bot. It never changes Staff,
+never turns a bot back into anything else, and leaves alone any member whose role
+a manager has set by hand (`Member.auto_update_role` is then off).
+"""
+
+import re
+
+# The names listed for a new community, and for each community that existed
+# before the list did. Each one is a bot's account name on the service it posts
+# from, matched in full, so none of them can match a person's name.
+DEFAULT_KNOWN_BOTS = "\n".join(
+    [
+        "codecov-commenter",
+        "dependabot",
+        "github-actions",
+        "renovate",
+        "slackbot",
+    ]
+)
+
+# Slack's own Slackbot. Its profile does not have is_bot set.
+SLACKBOT_ID = "USLACKBOT"
+
+# GitHub App accounts, such as dependabot[bot]. GitHub and GitLab do not allow
+# brackets in the name of an account a person signs up for.
+_APP_SUFFIX = "[bot]"
+
+# The users GitLab creates for project and group access tokens, such as
+# project_42_bot or project_42_bot_0123456789abcdef. GitHub does not allow
+# underscores in account names, so no GitHub user matches either.
+_GITLAB_TOKEN_BOT = re.compile(r"^(project|group)_\d+_bot(_[0-9a-f]+)?$")
+
+
+def is_bot_login(login):
+    """True if an account name can only belong to a bot."""
+    if not login:
+        return False
+    login = login.strip().lower()
+    return login.endswith(_APP_SUFFIX) or bool(_GITLAB_TOKEN_BOT.match(login))
+
+
+def looks_like_bot(user):
+    """True if a user object from the GitHub or GitLab API is a bot account.
+
+    GitHub sets "type" to "Bot" on an app's account and GitLab sets "bot" on the
+    users it makes for access tokens and integrations.
+    """
+    if not user:
+        return False
+    if user.get("type") == "Bot" or user.get("bot") is True:
+        return True
+    return is_bot_login(user.get("login") or user.get("username"))
+
+
+def is_slackbot(user_id):
+    return user_id == SLACKBOT_ID
+
+
+def parse_known_bots(text):
+    """The names in a community's known bots list, one per line, in lower case."""
+    if not text:
+        return frozenset()
+    return frozenset(
+        line.strip().lower() for line in text.splitlines() if line.strip()
+    )
+
+
+def is_known_bot(known_bots, *names):
+    """True if any of the names is in a parsed known bots list, ignoring case."""
+    return any(name and name.strip().lower() in known_bots for name in names)
+
+
+def contact_is_bot(contact):
+    """True if an identity already stored for a member shows it is a bot."""
+    if is_bot_login(contact.detail):
+        return True
+    origin_id = contact.origin_id or ""
+    return contact.source.connector == "corm.plugins.slack" and is_slackbot(
+        origin_id.rsplit("/", 1)[-1]
+    )
+
+
+def can_mark_as_bot(member):
+    """True if detection may turn this member into a bot."""
+    return member.role == member.COMMUNITY and member.auto_update_role
+
+
+def apply_bot_role(member, save=True):
+    """Mark a member as a bot if detection may change their role.
+
+    Returns True if the role changed.
+    """
+    if not can_mark_as_bot(member):
+        return False
+    member.role = member.BOT
+    if save:
+        member.save(update_fields=["role"])
+    return True

@@ -16,6 +16,7 @@ from imagekit import ImageSpec
 from imagekit.models import ImageSpecField
 from imagekit.processors import ResizeToFill
 
+from corm.bots import DEFAULT_KNOWN_BOTS, parse_known_bots
 from corm.connectors import ConnectionManager
 from corm.fields import DeploymentChoicesCharField
 
@@ -242,6 +243,17 @@ class Community(models.Model):
     resuming_threshold_previous_activity = models.PositiveSmallIntegerField(default=20, help_text="Amount of previous activity required before you will be notified that an inactive member had become active again")
     resuming_threshold_previous_days = models.PositiveSmallIntegerField(default=90, help_text="Number of days into the past to check for activity to meet the notification threshold")
     resuming_threshold_days = models.PositiveSmallIntegerField(default=30, help_text="Number of days of inactivity before triggering a notification on new activity")
+
+    known_bots = models.TextField(
+        verbose_name="Known bots",
+        blank=True,
+        default=DEFAULT_KNOWN_BOTS,
+        help_text="Account names of bots, one per line. A member with an identity or name that matches one in full, ignoring case, is marked as a Bot.",
+    )
+
+    @property
+    def known_bot_names(self):
+        return parse_known_bots(self.known_bots)
 
     @property
     def manual_source(self):

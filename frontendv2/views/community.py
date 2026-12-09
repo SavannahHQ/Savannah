@@ -480,6 +480,8 @@ class CommunityForm(forms.ModelForm):
                 'resuming_threshold_days',
                 'resuming_threshold_previous_activity',
                 'resuming_threshold_previous_days',
+                HTML('<h3>Bots</h3>'),
+                'known_bots',
                 css_class="col-lg-6 col-sm-12"
             )
         )

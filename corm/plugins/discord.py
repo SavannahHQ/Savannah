@@ -338,10 +338,7 @@ class DiscordImporter(PluginImporter):
         discord_user_id = user.get('id')
         avatar_hash = user.get('avatar')
         avatar_url = 'https://cdn.discordapp.com/avatars/%s/%s.png?size=64' % (discord_user_id, avatar_hash)
-        speaker = self.make_member(discord_user_id, channel=channel, detail=user.get('username'), avatar_url=avatar_url, email_address=user.get('email'), tstamp=tstamp, speaker=True, name=user.get('username'))
-        if (user.get('bot', False) or user.get('system', False))and speaker.role == Member.COMMUNITY:
-            speaker.role = Member.BOT
-            speaker.save()
+        speaker = self.make_member(discord_user_id, channel=channel, detail=user.get('username'), avatar_url=avatar_url, email_address=user.get('email'), tstamp=tstamp, speaker=True, name=user.get('username'), bot=bool(user.get('bot', False) or user.get('system', False)))
 
         server = source.server or "discord.com"
         #https://discordapp.com/channels/742145874070601729/742145874628706377/742413532678848523
@@ -351,12 +348,9 @@ class DiscordImporter(PluginImporter):
 
         participants.add(speaker)
         for tagged_user in message.get('mentions', []):
-            member = self.make_member(tagged_user.get('id'), channel=channel, detail=tagged_user.get('username'), email_address=tagged_user.get('email'), tstamp=tstamp, speaker=False, name=tagged_user.get('username'))
+            member = self.make_member(tagged_user.get('id'), channel=channel, detail=tagged_user.get('username'), email_address=tagged_user.get('email'), tstamp=tstamp, speaker=False, name=tagged_user.get('username'), bot=bool(tagged_user.get('bot', False) or tagged_user.get('system', False)))
             participants.add(member)
             convo_text = convo_text.replace("<@!%s>"%tagged_user.get('id'), "@%s"%tagged_user.get('username'))
-            if (tagged_user.get('bot', False) or tagged_user.get('system', False))and member.role != Member.BOT:
-                member.role = Member.BOT
-                member.save()
 
         convo = self.make_conversation(origin_id=discord_convo_id, channel=channel, speaker=speaker, content=convo_text, tstamp=tstamp, location=discord_convo_link, thread=thread_start)
         self.add_participants(convo, participants)
