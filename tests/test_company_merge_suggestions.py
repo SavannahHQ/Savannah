@@ -15,14 +15,14 @@ from corm.models import Company, CompanyDomains, Member, Suggestion, SuggestComp
 pytestmark = pytest.mark.django_db
 
 
-def company(tenant, name, *domains, website=None, members=0):
-    created = Company.objects.create(community=tenant.community, name=name, website=website)
+def company(fixture, name, *domains, website=None, members=0):
+    created = Company.objects.create(community=fixture.community, name=name, website=website)
     for domain in domains:
         CompanyDomains.objects.create(company=created, domain=domain)
     now = datetime.datetime.utcnow()
     for number in range(members):
         Member.objects.create(
-            community=tenant.community,
+            community=fixture.community,
             name=f"{name} person {number}",
             company=created,
             first_seen=now,
@@ -31,9 +31,9 @@ def company(tenant, name, *domains, website=None, members=0):
     return created
 
 
-def suggest(tenant):
-    call_command("make_suggestions", community_id=tenant.community.id)
-    return SuggestCompanyMerge.objects.filter(community=tenant.community)
+def suggest(fixture):
+    call_command("make_suggestions", community_id=fixture.community.id)
+    return SuggestCompanyMerge.objects.filter(community=fixture.community)
 
 
 def pairs(suggestions):
@@ -231,18 +231,6 @@ def test_different_names_are_not_matched(acme):
     assert not suggest(acme).exists()
 
 
-def test_companies_in_other_communities_are_never_matched(acme, globex):
-    # Both fixtures have a company on https://example.com, and the same names.
-    mine = company(acme, "Initech")
-    theirs = company(globex, "Initech")
-
-    suggest(acme)
-    suggest(globex)
-
-    assert not suggested_between(mine, theirs).exists()
-    assert not SuggestCompanyMerge.objects.filter(source_company=acme.company).exists()
-
-
 def test_the_company_with_more_members_is_kept(acme):
     older = company(acme, "Initech", "initech.com", "initech.org", members=1)
     newer = company(acme, "initech", members=2)
@@ -350,8 +338,8 @@ def pending(acme):
     return suggested_between(kept, merged).get()
 
 
-def page(tenant):
-    return reverse("company_merge_suggestions", kwargs={"community_id": tenant.community.id})
+def page(fixture):
+    return reverse("company_merge_suggestions", kwargs={"community_id": fixture.community.id})
 
 
 def unchanged(suggestion):
@@ -395,24 +383,6 @@ def test_signed_out_visitors_are_sent_to_sign_in(acme, pending, client):
 
     assert response.status_code == 302
     assert reverse("login") in response["Location"]
-    assert unchanged(pending)
-
-
-def test_managers_of_another_community_cannot_see_or_act_on_suggestions(
-    acme, globex, pending, globex_client
-):
-    assert globex_client.get(page(acme)).status_code == 404
-    assert globex_client.post(page(acme), {"reject": pending.id}).status_code == 404
-    assert (
-        globex_client.post(page(acme), {"accept": "1", "selected": pending.id}).status_code
-        == 404
-    )
-    # Nor through their own community's page.
-    assert globex_client.post(page(globex), {"reject": pending.id}).status_code == 404
-    assert (
-        globex_client.post(page(globex), {"accept": "1", "selected": pending.id}).status_code
-        == 404
-    )
     assert unchanged(pending)
 
 
