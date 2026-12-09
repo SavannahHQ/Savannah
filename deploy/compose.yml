@@ -1,4 +1,4 @@
-# Savannah on one server with Docker. See docs/self-hosting.md.
+# Savannah on one server with Docker. See https://docs.savannahhq.com/self-hosting/
 #
 #   cd deploy
 #   cp .env.example .env && cp app.env.example app.env && cp backup.env.example backup.env

@@ -1,5 +1,5 @@
 # Savannah's periodic jobs, run by supercronic in the scheduler container.
-# Times are UTC. docs/self-hosting.md explains the schedule.
+# Times are UTC. https://docs.savannahhq.com/self-hosting/operating.html explains the schedule.
 #
 # supercronic does not start a job while its previous run is still going. Jobs that
 # share a --lock run one after another (see deploy/bin/savannah-job).
