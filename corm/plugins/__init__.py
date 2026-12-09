@@ -492,8 +492,10 @@ class PluginImporter:
             # The next import starts from when this one started, so that nothing
             # posted while it runs is missed. Nothing is saved until the import ends:
             # one that fails or is stopped part way is started again from where this
-            # one did (the whole window, for a first import). The import command's
-            # pidfile keeps two imports from running at once.
+            # one did (the whole window, for a first import). Nothing here stops two
+            # imports of a channel running at once: that relies on the import
+            # command's pidfile, which is per machine, so only one scheduler may run
+            # imports against a database.
             previous_last_import = channel.last_import
             import_started = datetime.datetime.utcnow()
             # Only the fields this method changes are saved, so that edits made in the
