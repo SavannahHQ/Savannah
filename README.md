@@ -95,8 +95,8 @@ For production, set at least:
 
 | Variable | Default | |
 | --- | --- | --- |
-| `DJANGO_DEBUG` | `true` | Set it to `false`. That also makes Savannah trust `X-Forwarded-Proto` from the proxy in front of it, send cookies over HTTPS only and log to standard output. |
-| `DJANGO_SECRET_KEY` | a published development key | Required when `DJANGO_DEBUG` is false, and when `DJANGO_ALLOWED_HOSTS` names any host other than this computer: Savannah does not start without it. It may not be the published development key. |
+| `DJANGO_DEBUG` | `true` | Set it to `false`, which also makes Savannah trust `X-Forwarded-Proto` from the proxy in front of it, send cookies over HTTPS only and log to standard output. Once `DJANGO_ALLOWED_HOSTS` names a host other than this computer it has to be set: to `false`, or deliberately to `true` for a site that is only for testing. |
+| `DJANGO_SECRET_KEY` | a published development key | Required when `DJANGO_DEBUG` is false, and when `DJANGO_ALLOWED_HOSTS` names any host other than this computer: Savannah does not start without it. With `DJANGO_DEBUG` false it has to be at least 50 characters long, and it may never be a key published in the repository. |
 | `DJANGO_ALLOWED_HOSTS` | none | Host names Savannah answers to, separated by commas. |
 | `SITE_ROOT`, `SITE_DOMAIN`, `SITE_NAME` | `https://savannahcrm.com`, `savannahcrm.com`, `Savannah CRM` | The address Savannah is reached at, with no slash at the end, its host name, and the name shown in pages and emails. |
 | `DATABASE_HOST` | none | Setting it makes Savannah use PostgreSQL instead of SQLite, with `DATABASE_PORT` (`5432`), `DATABASE_NAME` (`savannah`), `DATABASE_USER` (`savannah`), `DATABASE_PASSWORD` and `DATABASE_CONN_MAX_AGE` (`0` seconds). |

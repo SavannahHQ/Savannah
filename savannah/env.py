@@ -22,7 +22,7 @@ def env_str(name, default=None):
     return value if value else default
 
 
-def env_bool(name, default=None):
+def env_bool(name, default):
     """True for 1, true, yes or on and False for 0, false, no or off, in any case."""
     value = env_str(name)
     if value is None:
@@ -34,6 +34,14 @@ def env_bool(name, default=None):
     raise ImproperlyConfigured(
         "The environment variable %s is %r. Set it to true or false."
         % (name, os.environ[name])
+    )
+
+
+def is_local_host(host):
+    """Whether an ALLOWED_HOSTS entry names only this computer (or the test client)."""
+    host = host.lower()
+    return host in ("localhost", "127.0.0.1", "[::1]", "testserver") or host.endswith(
+        ".localhost"
     )
 
 

@@ -299,26 +299,75 @@ def test_an_empty_secret_key_is_not_a_secret_key():
     assert "DJANGO_SECRET_KEY is not set" in result.stderr
 
 
-def test_the_published_development_key_is_refused(settings):
+# The key savannah/settings.py had before it read the environment.
+EARLIER_KEY = "$2f0-ie0xkn__5sy1r*ypak(8v5v8&^@awp#*6^tkub6pyyr7^"  # nosec B105
+
+
+@pytest.mark.parametrize("debug", ["true", "false"])
+@pytest.mark.parametrize("key", ["development", "earlier"])
+def test_published_keys_are_refused(settings, key, debug):
+    published = {
+        "development": settings.DEVELOPMENT_SECRET_KEY,
+        "earlier": EARLIER_KEY,
+    }[key]
+
     result = load_settings(
         "SECRET_KEY",
-        **{**PRODUCTION, "DJANGO_SECRET_KEY": settings.DEVELOPMENT_SECRET_KEY},
+        **{**PRODUCTION, "DJANGO_DEBUG": debug, "DJANGO_SECRET_KEY": published},
     )
 
     assert result.returncode != 0
-    assert "DJANGO_SECRET_KEY is the development key" in result.stderr
+    assert (
+        "DJANGO_SECRET_KEY is a key published in Savannah's repository" in result.stderr
+    )
+
+
+def test_a_short_production_key_is_refused():
+    result = load_settings(
+        "SECRET_KEY", **{**PRODUCTION, "DJANGO_SECRET_KEY": "x" * 49}
+    )
+
+    assert result.returncode != 0
+    assert "DJANGO_SECRET_KEY is shorter than 50 characters" in result.stderr
+
+
+def test_a_public_host_needs_debug_to_be_chosen():
+    """Serving a real host name with DJANGO_DEBUG left unset is refused, key or not."""
+    result = load_settings("DEBUG", **{**PRODUCTION, "DJANGO_DEBUG": None})
+
+    assert result.returncode != 0
+    assert "DJANGO_DEBUG is not set" in result.stderr
+
+
+def test_a_test_site_may_turn_debug_on_deliberately():
+    values = read_settings(
+        "DEBUG", "SECRET_KEY", **{**PRODUCTION, "DJANGO_DEBUG": "true"}
+    )
+
+    assert values["DEBUG"] is True
+    assert values["SECRET_KEY"] == PRODUCTION["DJANGO_SECRET_KEY"]
 
 
 def test_with_debug_on_a_public_host_needs_a_secret_key():
-    """Debug left on is not enough to serve a real host name on the published key."""
-    result = load_settings("SECRET_KEY", DJANGO_ALLOWED_HOSTS="savannah.example.org")
+    """Debug turned on is not enough to serve a real host name on the published key."""
+    result = load_settings(
+        "SECRET_KEY", DJANGO_DEBUG="true", DJANGO_ALLOWED_HOSTS="savannah.example.org"
+    )
 
     assert result.returncode != 0
-    assert "DJANGO_ALLOWED_HOSTS names a host other than this computer" in result.stderr
+    assert "DJANGO_SECRET_KEY is not set" in result.stderr
 
 
 @pytest.mark.parametrize(
-    "hosts", ["localhost", "127.0.0.1,[::1]", ".localhost", "testserver"]
+    "hosts",
+    [
+        "localhost",
+        "127.0.0.1,[::1]",
+        ".localhost",
+        "savannah.localhost",
+        "LocalHost",
+        "testserver",
+    ],
 )
 def test_with_debug_on_local_hosts_may_use_the_development_key(hosts):
     values = read_settings("DEBUG", "SECRET_KEY", DJANGO_ALLOWED_HOSTS=hosts)
@@ -451,7 +500,7 @@ def test_http_libraries_stay_at_warning():
     values = read_settings("LOGGING", **PRODUCTION, LOG_LEVEL="DEBUG")
 
     assert values["LOGGING"]["root"]["level"] == "DEBUG"
-    for name in ("urllib3", "requests_oauthlib", "oauthlib"):
+    for name in ("urllib3", "requests_oauthlib", "oauthlib", "stripe"):
         assert values["LOGGING"]["loggers"][name]["level"] == "WARNING"
 
 
@@ -470,6 +519,7 @@ def test_site_and_hosts():
         "SYSTEM_USER",
         "ALLOWED_HOSTS",
         "CSRF_TRUSTED_ORIGINS",
+        DJANGO_DEBUG="true",
         DJANGO_SECRET_KEY=PRODUCTION["DJANGO_SECRET_KEY"],
         SITE_ROOT="https://savannah.example.org",
         SITE_DOMAIN="savannah.example.org",

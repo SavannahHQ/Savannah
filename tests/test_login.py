@@ -1,6 +1,7 @@
 import pytest
 
 from django.urls import reverse
+from django.views.debug import SafeExceptionReporterFilter
 
 pytestmark = pytest.mark.django_db
 
@@ -62,10 +63,16 @@ def test_login_form_rejects_unknown_user(client, acme):
             reverse("manager_password", kwargs={"community_id": 0}),
             ["old_password", "new_password1", "new_password2"],
         ),
+        (reverse("discourse_auth"), ["auth_secret"]),
     ],
 )
-def test_passwords_are_left_out_of_error_reports(client, url, hidden):
-    """The views that receive passwords mark them for Django to hide in error reports."""
-    response = client.get(url)
+def test_secrets_are_left_out_of_error_reports(client, url, hidden):
+    """The views that receive passwords and keys have Django hide them in error reports."""
+    posted = {name: f"secret-{name}" for name in hidden}
 
-    assert list(response.wsgi_request.sensitive_post_parameters) == hidden
+    response = client.post(url, {"action": "login", "username": "ada", **posted})
+
+    reported = SafeExceptionReporterFilter().get_post_parameters(response.wsgi_request)
+    for name in hidden:
+        assert reported[name] == SafeExceptionReporterFilter.cleansed_substitute
+    assert reported["username"] == "ada"

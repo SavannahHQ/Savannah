@@ -24,6 +24,7 @@ from savannah.env import (
     env_list,
     env_origin_hosts,
     env_str,
+    is_local_host,
 )
 
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
@@ -42,16 +43,23 @@ DEBUG = env_bool('DJANGO_DEBUG', True)
 
 # Host names Savannah answers to, comma separated: savannah.example.org,localhost
 ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS')
+if env_str('DJANGO_DEBUG') is None and not all(map(is_local_host, ALLOWED_HOSTS)):
+    raise ImproperlyConfigured(
+        "DJANGO_ALLOWED_HOSTS names a host other than this computer, but the "
+        "environment variable DJANGO_DEBUG is not set. Set DJANGO_DEBUG=false for a "
+        "production site, or DJANGO_DEBUG=true for a site that is only for testing."
+    )
 
 # SECURITY WARNING: keep the secret key used in production secret!
 # The development key is published in the repository. Its django-insecure- prefix
 # makes 'manage.py check --deploy' report it, however the settings are layered.
 DEVELOPMENT_SECRET_KEY = 'django-insecure-@+1d!emf*#dc&6a^6-t5j)dv(0=x%x1-(jjqv)#kc(87x_%+qj'  # nosec B105 - public on purpose, for development only
 SECRET_KEY = env_str('DJANGO_SECRET_KEY')
-if SECRET_KEY == DEVELOPMENT_SECRET_KEY:
+# The development key, and the one this file had before it.
+if SECRET_KEY in (DEVELOPMENT_SECRET_KEY, '$2f0-ie0xkn__5sy1r*ypak(8v5v8&^@awp#*6^tkub6pyyr7^'):  # nosec B105
     raise ImproperlyConfigured(
-        "The environment variable DJANGO_SECRET_KEY is the development key published "
-        "in Savannah's repository. Set it to a long random value that is kept secret."
+        "The environment variable DJANGO_SECRET_KEY is a key published in Savannah's "
+        "repository. Set it to a long random value that is kept secret."
     )
 if SECRET_KEY is None:
     if not DEBUG:
@@ -59,13 +67,18 @@ if SECRET_KEY is None:
             "DJANGO_DEBUG is false, but the environment variable DJANGO_SECRET_KEY "
             "is not set. Set it to a long random value that is kept secret."
         )
-    if not set(ALLOWED_HOSTS) <= {'localhost', '.localhost', '127.0.0.1', '[::1]', 'testserver'}:
+    if not all(map(is_local_host, ALLOWED_HOSTS)):
         raise ImproperlyConfigured(
             "DJANGO_ALLOWED_HOSTS names a host other than this computer, but the "
             "environment variable DJANGO_SECRET_KEY is not set. Set it to a long random "
-            "value that is kept secret, and set DJANGO_DEBUG=false."
+            "value that is kept secret."
         )
     SECRET_KEY = DEVELOPMENT_SECRET_KEY
+elif not DEBUG and len(SECRET_KEY) < 50:
+    raise ImproperlyConfigured(
+        "The environment variable DJANGO_SECRET_KEY is shorter than 50 characters. "
+        "Set it to a long random value that is kept secret."
+    )
 
 ALPHA = False
 BETA = True
@@ -247,21 +260,24 @@ WSGI_APPLICATION = 'savannah.wsgi.application'
 # https://docs.djangoproject.com/en/3.0/ref/settings/#databases
 
 # PostgreSQL when DATABASE_HOST is set, otherwise a SQLite file for development.
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'HOST': env_str('DATABASE_HOST'),
-        'PORT': env_str('DATABASE_PORT', '5432'),
-        'NAME': env_str('DATABASE_NAME', 'savannah'),
-        'USER': env_str('DATABASE_USER', 'savannah'),
-        'PASSWORD': env_str('DATABASE_PASSWORD', ''),
-        'CONN_MAX_AGE': env_int('DATABASE_CONN_MAX_AGE', 0),
+if host := env_str('DATABASE_HOST'):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'HOST': host,
+            'PORT': env_str('DATABASE_PORT', '5432'),
+            'NAME': env_str('DATABASE_NAME', 'savannah'),
+            'USER': env_str('DATABASE_USER', 'savannah'),
+            'PASSWORD': env_str('DATABASE_PASSWORD', ''),
+            'CONN_MAX_AGE': env_int('DATABASE_CONN_MAX_AGE', 0),
+        }
     }
-}
-if DATABASES['default']['HOST'] is None:
-    DATABASES['default'] = {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': os.path.join(BASE_DIR, 'db.sqlite3'),
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': os.path.join(BASE_DIR, 'db.sqlite3'),
+        }
     }
 
 # Every table was created with 32-bit integer ids, which is what Django used before 3.2.
@@ -369,24 +385,19 @@ SAVANAH_NEWSLETTER = env_str('SAVANAH_NEWSLETTER')
 # Settings that code looks up with a default of its own. Each is set from the
 # environment variable of the same name when that is set, and otherwise left out so
 # that the default applies.
-globals().update(
-    (name, value)
-    for name, value in [
-        ('GOOGLE_ANALYTICS_ID', env_str('GOOGLE_ANALYTICS_ID')),
-        # Billing (dj-stripe), used only when BILLING_ENABLED is on.
-        ('STRIPE_LIVE_MODE', env_bool('STRIPE_LIVE_MODE')),
-        *(
-            (name, env_str(name))
-            for name in (
-                'STRIPE_LIVE_PUBLIC_KEY', 'STRIPE_LIVE_SECRET_KEY',
-                'STRIPE_TEST_PUBLIC_KEY', 'STRIPE_TEST_SECRET_KEY',
-                'STRIPE_PUBLIC_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_PRODUCT_ID',
-                'DJSTRIPE_WEBHOOK_SECRET',
-            )
-        ),
-    ]
-    if value is not None
-)
+for _name in (
+    'GOOGLE_ANALYTICS_ID',
+    # Billing (dj-stripe), used only when BILLING_ENABLED is on.
+    'STRIPE_LIVE_PUBLIC_KEY', 'STRIPE_LIVE_SECRET_KEY',
+    'STRIPE_TEST_PUBLIC_KEY', 'STRIPE_TEST_SECRET_KEY',
+    'STRIPE_PUBLIC_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_PRODUCT_ID',
+    'DJSTRIPE_WEBHOOK_SECRET',
+):
+    if (_value := env_str(_name)) is not None:
+        globals()[_name] = _value
+del _name, _value
+if env_str('STRIPE_LIVE_MODE') is not None:
+    STRIPE_LIVE_MODE = env_bool('STRIPE_LIVE_MODE', False)
 
 TOTD_EXCLUDE_NS = ['admin']
 
@@ -456,6 +467,6 @@ if not DEBUG:
         },
         'loggers': {
             name: {'level': 'WARNING'}
-            for name in ('urllib3', 'requests_oauthlib', 'oauthlib')
+            for name in ('urllib3', 'requests_oauthlib', 'oauthlib', 'stripe')
         },
     }

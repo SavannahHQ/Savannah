@@ -5,6 +5,7 @@ from django import forms
 from django.shortcuts import redirect, get_object_or_404, reverse, render
 from django.urls import path
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.debug import sensitive_post_parameters
 
 from corm.plugins import BasePlugin, PluginImporter
 from corm.models import Community, Source, Contribution, ContributionType
@@ -37,6 +38,7 @@ class SourceAdd(SavannahView):
     def _add_sources_message(self):
         pass
 
+    @sensitive_post_parameters('auth_secret')
     @login_required
     def as_view(request):
         view = SourceAdd(request, community_id=request.session['community'])
