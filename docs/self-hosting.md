@@ -145,10 +145,10 @@ Create the administrator. Use the username you set as `SYSTEM_USER` (`admin` by 
 docker compose exec web python manage.py createsuperuser --username admin
 ```
 
-For a scripted setup, `createsuperuser --noinput` reads the password from `DJANGO_SUPERUSER_PASSWORD`. Read it without echoing it, and pass the variable by name so the password stays out of the shell history and the process list:
+For a scripted setup, `createsuperuser --noinput` reads the password from `DJANGO_SUPERUSER_PASSWORD`. In bash, read it without echoing it, and pass the variable by name so the password stays out of the shell history and the process list:
 
 ```
-read -rs DJANGO_SUPERUSER_PASSWORD && export DJANGO_SUPERUSER_PASSWORD
+read -rsp 'Password: ' DJANGO_SUPERUSER_PASSWORD; echo; export DJANGO_SUPERUSER_PASSWORD
 docker compose exec -e DJANGO_SUPERUSER_PASSWORD web python manage.py createsuperuser --noinput --username admin --email <address>
 unset DJANGO_SUPERUSER_PASSWORD
 ```
