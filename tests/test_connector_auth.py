@@ -306,9 +306,14 @@ def test_reddit_api_requests_send_the_configured_user_agent(acme, settings, web)
     assert importer.API_HEADERS["User-Agent"] == REDDIT_UA
 
 
-def test_reddit_default_user_agent_names_no_person(settings):
-    if hasattr(settings, "REDDIT_USER_AGENT"):
-        del settings.REDDIT_USER_AGENT
+@pytest.mark.parametrize("configured", ["unset", None])
+def test_reddit_default_user_agent_names_no_person(settings, configured):
+    """Without a configured agent, whether the setting is absent or None, a generic one is sent."""
+    if configured == "unset":
+        if hasattr(settings, "REDDIT_USER_AGENT"):
+            del settings.REDDIT_USER_AGENT
+    else:
+        settings.REDDIT_USER_AGENT = configured
 
     user_agent = reddit.user_agent()
 
