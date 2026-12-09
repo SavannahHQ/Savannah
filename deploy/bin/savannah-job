@@ -5,10 +5,11 @@
 #   savannah-job [--lock NAME] <command> [arguments ...]
 #
 # --lock NAME makes jobs that share NAME run one after another: a job waits for the
-# lock (up to SAVANNAH_LOCK_WAIT seconds, 3300 by default) and gives up with exit
-# status 75 if it cannot get it. Every importer takes the lock "import", because
-# "manage.py import" allows only one import at a time in a container and fails at
-# once if another is running; waiting turns that failure into a queue.
+# lock (up to SAVANNAH_LOCK_WAIT seconds, 3300 by default). If it cannot get it, it
+# logs "job skipped" and exits 0: the job simply runs again at its next time, so a
+# long import is not reported as a failure. Every importer takes the lock "import",
+# because "manage.py import" allows only one import at a time in a container and
+# fails at once if another is running; waiting turns that failure into a queue.
 #
 # Run it by hand the same way, inside the scheduler container, for example:
 #   docker compose exec scheduler savannah-job --lock import import github --full --source 3
@@ -36,6 +37,7 @@ status=$?
 
 if [ "$status" -eq 75 ] && [ -n "$lock" ]; then
     echo "job skipped: ${job} (lock '${lock}' still held after ${SAVANNAH_LOCK_WAIT:-3300}s)"
+    exit 0
 else
     echo "job end: ${job} status=${status} seconds=$(( $(date +%s) - start ))"
 fi

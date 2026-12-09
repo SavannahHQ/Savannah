@@ -136,7 +136,7 @@ The nightly jobs run after the day's imports, in the order the later ones depend
 Overlaps are handled in two ways:
 
 - supercronic never starts a job while its previous run is still going.
-- `manage.py import` refuses to start while another import is running in the same container, whatever the plugin. So every import job, and `update_member_info`, which uses the same credentials and rate limits, takes the lock `import` in `savannah-job`: a job that finds the lock taken waits for it (up to 55 minutes, then logs `job skipped` and tries again at its next time) instead of failing. The staggered minutes mean an import normally finds the lock free.
+- `manage.py import` refuses to start while another import is running in the same container, whatever the plugin. So every import job, and `update_member_info`, which uses the same credentials and rate limits, takes the lock `import` in `savannah-job`: a job that finds the lock taken waits for it instead of failing. If the lock is still taken after 55 minutes, for example during a long backfill or while GitHub's rate limit resets, the job logs `job skipped`, exits without an error and runs again at its next time. The staggered minutes mean an import normally finds the lock free.
 
 The demo commands (`make_demo`, `refresh_demo_pool`, `update_demos`, `chown_demo`) are for the hosted demo and are not scheduled.
 
@@ -149,22 +149,44 @@ docker compose exec scheduler savannah-job --lock import import github
 
 ## Backfilling history
 
-The first import of a channel goes back `MAX_IMPORT_HISTORY_DAYS` days, newest activity first. 45 days gets a new installation going in minutes rather than hours. To bring in older history later, import one source at a time with `--full`, which imports each of its channels again from `MAX_IMPORT_HISTORY_DAYS` days ago. Already imported activity is updated, not duplicated.
+The first import of a channel goes back `MAX_IMPORT_HISTORY_DAYS` days, newest activity first. 45 days gets a new installation going in minutes rather than hours. Once it is running, bring in a year of history by importing one source at a time again with `--full`, which imports each of the source's channels from `MAX_IMPORT_HISTORY_DAYS` days ago. Already imported activity is updated, not duplicated.
 
-1. Find the source's id: it is the number in the address of the source's page under **Sources**, or run `docker compose exec web python manage.py shell -c "from corm.models import Source; [print(s.id, s.connector, s) for s in Source.objects.all()]"`.
-2. Run the full import with a longer history for this run only, inside `tmux` or `screen` so that it survives a dropped SSH connection:
+Before you start:
+
+- **Do not set up outgoing webhooks until the backfill is finished.** `level_check` sends one for every member who reaches a new level, and a year of history moves a lot of members up at once.
+- Choose a quiet time. Only one import runs at a time, so the hourly imports pause while a backfill runs and catch up afterwards from where they stopped.
+- RSS feeds cannot be backfilled: a feed only holds its most recent items. Other providers limit how fast and how far back their APIs can be read, and some plans keep only recent history. A full import pauses five seconds between channels; if a provider starts refusing requests, wait and try again later.
+
+Then, one source at a time:
+
+1. Find the source's id: it is the number in the address of the source's page under **Sources**, or run:
 
    ```
-   docker compose exec -e MAX_IMPORT_HISTORY_DAYS=730 scheduler \
-       savannah-job --lock import import github --full --source 3
+   docker compose exec web python manage.py shell -c "from corm.models import Source; [print(s.id, s.connector, s) for s in Source.objects.all()]"
    ```
 
-   Use the plugin name of the source (`slack`, `github`, `discourse` and so on). Run it in the scheduler container and through `savannah-job --lock import`, as shown: it then waits for a scheduled import that is running, and the scheduled imports wait for it. A long backfill delays the hourly imports; they catch up afterwards from where they stopped.
-3. When it has finished, do the next source.
+2. Run the full import with a year of history, inside `tmux` or `screen` so that it survives a dropped SSH connection:
 
-Providers limit how fast and how far back their APIs can be read, and some plans keep only recent history. A full import pauses five seconds between channels; if a provider starts refusing requests, wait and try again later.
+   ```
+   docker compose exec -e MAX_IMPORT_HISTORY_DAYS=365 scheduler \
+       savannah-job --lock import import discourse --full --source 3
+   ```
 
-To make every new channel start with a longer history, raise `MAX_IMPORT_HISTORY_DAYS` in `.env` and run `docker compose up -d` to restart the services with it.
+   Use the plugin name of the source (`discourse`, `stackexchange`, `reddit`, `slack`, `github` and so on). Run it in the scheduler container and through `savannah-job --lock import`, as shown: it then waits for a scheduled import that is already running, and the scheduled imports wait for it instead of failing. `-e` sets the longer history for this run only; the hourly imports keep the value in `.env`.
+
+3. When it has finished, run the processing that the nightly jobs would do, in this order, so that the dashboards reflect the new history:
+
+   ```
+   for job in tag_conversations tag_contributions make_connections level_check; do
+       docker compose exec scheduler savannah-job "$job"
+   done
+   ```
+
+4. Go on to the next source.
+
+A good order is Discourse, Stack Exchange, Reddit and Slack, with GitHub last: GitHub's hourly rate limit makes a large organisation's history take several hours, with pauses of up to an hour while the limit resets.
+
+To make every new channel start with a longer history from now on, set `MAX_IMPORT_HISTORY_DAYS` in `.env` and run `docker compose up -d` to restart the services with it.
 
 ## Backups
 

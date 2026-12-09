@@ -34,11 +34,9 @@
 		}
 	}
 
-	header {
-		X-Content-Type-Options nosniff
-		Referrer-Policy strict-origin-when-cross-origin
-		-Server
-	}
+	# Django sets the security headers (X-Frame-Options, X-Content-Type-Options,
+	# Referrer-Policy, and HSTS from SECURE_HSTS_SECONDS); Caddy leaves them alone.
+	header -Server
 
 	log {
 		output stdout
