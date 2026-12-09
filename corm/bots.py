@@ -12,6 +12,8 @@ a manager has set by hand (`Member.auto_update_role` is then off).
 
 import re
 
+from django.db.models import Q
+
 # The names listed for a new community, and for each community that existed
 # before the list did. Each one is a bot's account name on the service it posts
 # from, matched in full, so none of them can match a person's name.
@@ -35,7 +37,8 @@ _APP_SUFFIX = "[bot]"
 # The users GitLab creates for project and group access tokens, such as
 # project_42_bot, project_42_bot2 or project_42_bot_0123456789abcdef. GitHub does
 # not allow underscores in account names, so no GitHub user matches either.
-_GITLAB_TOKEN_BOT = re.compile(r"^(project|group)_\d+_bot\d*(_[0-9a-f]+)?$")
+GITLAB_TOKEN_BOT_PATTERN = r"^(project|group)_\d+_bot\d*(_[0-9a-f]+)?$"
+_GITLAB_TOKEN_BOT = re.compile(GITLAB_TOKEN_BOT_PATTERN)
 
 # The services whose account names are checked with is_bot_login. Elsewhere a name
 # such as "Kim [bot]" is only a display name that anyone can choose.
@@ -79,14 +82,18 @@ def is_known_bot(known_bots, *names):
     return any(name and name.strip().lower() in known_bots for name in names)
 
 
-def contact_is_bot(contact):
-    """True if an identity already stored for a member shows it is a bot."""
-    connector = contact.source.connector
-    if connector in BOT_LOGIN_CONNECTORS:
-        return is_bot_login(contact.detail)
-    if connector == "corm.plugins.slack":
-        return is_slackbot((contact.origin_id or "").rsplit("/", 1)[-1])
-    return False
+def bot_contact_filter():
+    """A filter for the Contacts already stored that show their member is a bot.
+
+    It applies the same signals as is_bot_login and is_slackbot, in the database.
+    """
+    bot_login = Q(source__connector__in=BOT_LOGIN_CONNECTORS) & (
+        Q(detail__iendswith=_APP_SUFFIX) | Q(detail__iregex=GITLAB_TOKEN_BOT_PATTERN)
+    )
+    slackbot = Q(
+        source__connector="corm.plugins.slack", origin_id__endswith="/" + SLACKBOT_ID
+    )
+    return bot_login | slackbot
 
 
 def can_mark_as_bot(member):

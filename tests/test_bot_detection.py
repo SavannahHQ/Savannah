@@ -17,7 +17,7 @@ from django.core.management.base import CommandError
 
 from conftest import PASSWORD
 from corm.bots import is_bot_login, looks_like_bot
-from corm.models import Channel, Contact, Member, MemberMergeRecord, Source
+from corm.models import Channel, Community, Contact, Member, MemberMergeRecord, Source
 from corm.plugins import PluginImporter
 from corm.plugins.discord import DiscordImporter
 from corm.plugins.github import GithubImporter
@@ -546,7 +546,7 @@ def test_mark_bots_marks_existing_bots_only(existing, acme):
         "meetup_name": Member.COMMUNITY,
     }
     assert "Marked 5 member(s) as bots" in out.getvalue()
-    assert "Marked stale[bot]" in out.getvalue()
+    assert "Marking stale[bot]" in out.getvalue()
     assert "Talbot" not in out.getvalue()
 
 
@@ -582,6 +582,47 @@ def test_mark_bots_without_a_community_runs_for_every_active_community(
     call_command("mark_bots", stdout=io.StringIO())
 
     assert role_of(other) == Member.BOT
+
+
+@pytest.mark.parametrize(
+    "status", [Community.ARCHIVED, Community.SUSPENDED, Community.DEACTIVE]
+)
+def test_mark_bots_without_a_community_skips_communities_that_are_not_active(
+    acme, status
+):
+    archived = Community.objects.create(owner=acme.owner, name="Initech", status=status)
+    source, _ = add_source(archived, "corm.plugins.github", "initech-github")
+    member = add_member(archived, source, "stale[bot]")
+
+    call_command("mark_bots", stdout=io.StringIO())
+
+    assert role_of(member) == Member.COMMUNITY
+
+
+def test_mark_bots_counts_only_the_members_it_changed(existing, acme, monkeypatch):
+    """A member set by hand after being found is not changed, nor counted."""
+    from corm.management.commands import mark_bots
+
+    found = mark_bots.Command.candidates
+
+    def found_then_set_by_hand(self, community):
+        candidates = found(self, community)
+        Member.objects.filter(pk=existing["app"].pk).update(auto_update_role=False)
+        return candidates
+
+    monkeypatch.setattr(mark_bots.Command, "candidates", found_then_set_by_hand)
+    out = io.StringIO()
+    call_command("mark_bots", community_id=acme.community.id, stdout=out)
+
+    assert role_of(existing["app"]) == Member.COMMUNITY
+    assert "Marked 4 member(s) as bots" in out.getvalue()
+
+
+def test_mark_bots_uses_a_fixed_number_of_queries(
+    existing, acme, django_assert_max_num_queries
+):
+    with django_assert_max_num_queries(6):
+        call_command("mark_bots", community_id=acme.community.id, stdout=io.StringIO())
 
 
 def test_mark_bots_rejects_an_unknown_community(db):

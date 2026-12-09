@@ -1,7 +1,9 @@
 from django.core.management.base import BaseCommand, CommandError
+from django.db.models import Q
+from django.db.models.functions import Lower, Trim
 
-from corm.bots import apply_bot_role, contact_is_bot, is_known_bot
-from corm.models import Community, Member
+from corm.bots import bot_contact_filter
+from corm.models import Community, Contact, Member
 
 
 class Command(BaseCommand):
@@ -24,39 +26,46 @@ class Command(BaseCommand):
         if community_id:
             communities = Community.objects.filter(id=community_id)
             if not communities.exists():
-                raise CommandError("There is no community %s" % community_id)
+                raise CommandError(f"There is no community {community_id}")
         else:
             communities = Community.objects.filter(status=Community.ACTIVE)
 
-        verb = "Would mark" if dry_run else "Marked"
         total = 0
         for community in communities:
-            known_bots = community.known_bot_names
-            members = (
-                Member.objects.filter(
-                    community=community,
+            candidates = self.candidates(community)
+            for member_id, name in candidates:
+                verb = "Would mark" if dry_run else "Marking"
+                self.stdout.write(
+                    f"{verb} {name} (member {member_id}) in {community.name} as a bot"
+                )
+            if dry_run:
+                total += len(candidates)
+            else:
+                # Only members still in the Community role with detection on are
+                # changed, whatever an import or a manager did since they were found.
+                total += Member.objects.filter(
+                    pk__in=[member_id for member_id, _ in candidates],
                     role=Member.COMMUNITY,
                     auto_update_role=True,
-                )
-                .prefetch_related("contact_set__source")
-                .order_by("id")
+                ).update(role=Member.BOT)
+        verb = "Would mark" if dry_run else "Marked"
+        self.stdout.write(f"{verb} {total} member(s) as bots")
+
+    def candidates(self, community):
+        """The ids and names of the members of a community to mark as bots."""
+        known_bots = community.known_bot_names
+        contacts = Contact.objects.filter(member__community=community).annotate(
+            known=Lower(Trim("detail"))
+        )
+        bot_contacts = contacts.filter(
+            bot_contact_filter() | Q(known__in=known_bots)
+        ).values("member_id")
+        members = (
+            Member.objects.filter(
+                community=community, role=Member.COMMUNITY, auto_update_role=True
             )
-            for member in members:
-                contacts = list(member.contact_set.all())
-                if not (
-                    any(contact_is_bot(contact) for contact in contacts)
-                    or is_known_bot(
-                        known_bots,
-                        member.name,
-                        *(contact.detail for contact in contacts),
-                    )
-                ):
-                    continue
-                if not dry_run:
-                    apply_bot_role(member)
-                total += 1
-                self.stdout.write(
-                    "%s %s (member %s) in %s as a bot"
-                    % (verb, member.name, member.id, community.name)
-                )
-        self.stdout.write("%s %s member(s) as bots" % (verb, total))
+            .annotate(known=Lower(Trim("name")))
+            .filter(Q(id__in=bot_contacts) | Q(known__in=known_bots))
+            .order_by("id")
+        )
+        return list(members.values_list("id", "name"))
