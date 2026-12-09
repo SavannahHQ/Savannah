@@ -1,0 +1,2 @@
+# Secrets for this server. Never commit them.
+.env

@@ -1,0 +1,52 @@
+# Savannah's periodic jobs, run by supercronic in the scheduler container.
+# Times are UTC. docs/self-hosting.md explains the schedule.
+#
+# supercronic does not start a job while its previous run is still going. Jobs that
+# share a --lock run one after another (see deploy/bin/savannah-job).
+
+# Uploaded CSV files waiting to be processed. The command allows only one run at a time.
+*/5 * * * *   savannah-job process_uploads
+
+# Sources added since the last run get their first import soon, not up to an hour later.
+*/15 * * * *  savannah-job --lock import import all --new
+
+# Incremental import of every enabled source, one plugin at a time, every hour.
+# Staggered so that each plugin normally finds the lock free; if an import runs long,
+# the next one waits for it.
+2 * * * *     savannah-job --lock import import slack
+6 * * * *     savannah-job --lock import import discord
+10 * * * *    savannah-job --lock import import github
+14 * * * *    savannah-job --lock import import gitlab
+18 * * * *    savannah-job --lock import import discourse
+22 * * * *    savannah-job --lock import import stackexchange
+26 * * * *    savannah-job --lock import import reddit
+34 * * * *    savannah-job --lock import import rss
+38 * * * *    savannah-job --lock import import ical
+42 * * * *    savannah-job --lock import import meetup
+48 * * * *    savannah-job --lock import import twitter
+52 * * * *    savannah-job --lock import import facebook
+56 * * * *    savannah-job --lock import import salesforce
+
+# Nightly processing of what was imported during the day, in dependency order.
+20 0 * * *    savannah-job tag_conversations
+40 0 * * *    savannah-job tag_contributions
+0 1 * * *     savannah-job make_connections
+20 1 * * *    savannah-job set_company_info
+40 1 * * *    savannah-job level_check
+# Must run exactly once a day: it looks for members whose last activity falls in a one-day window.
+0 2 * * *     savannah-job activity_check
+0 3 * * *     savannah-job gift_impact
+15 3 * * *    savannah-job event_impact
+30 3 * * *    savannah-job make_insights
+0 4 * * *     savannah-job make_suggestions
+30 5 * * *    savannah-job clearsessions
+
+# Weekly: refresh member details from each source's API. It uses the same credentials
+# and rate limits as the importers, so it takes the import lock.
+0 5 * * 0     savannah-job --lock import update_member_info
+# Weekly summary email to community managers who have notifications on.
+0 8 * * 1     savannah-job send_activity_emails
+
+# Monthly: last month's growth report. The same command also writes (or refreshes)
+# last year's annual report, so the January run produces it.
+0 6 1 * *     savannah-job make_reports

@@ -1,0 +1,24 @@
+#!/usr/bin/env python
+"""Container health check for the web service.
+
+Asks gunicorn for the login page the way Caddy does: with the site's host name and
+X-Forwarded-Proto https, so that ALLOWED_HOSTS and an HTTPS redirect do not turn a
+working server into a failed check. Redirects are not followed. Healthy means a 2xx
+or 3xx answer within the timeout.
+"""
+import http.client
+import os
+import sys
+
+host = os.environ.get("SITE_DOMAIN") or "localhost"
+try:
+    conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=8)
+    conn.request("GET", "/login/", headers={"Host": host, "X-Forwarded-Proto": "https"})
+    status = conn.getresponse().status
+except Exception as exc:  # any failure to connect or read is unhealthy
+    print("unhealthy: %s" % exc)
+    sys.exit(1)
+if 200 <= status < 400:
+    sys.exit(0)
+print("unhealthy: /login/ answered %s" % status)
+sys.exit(1)

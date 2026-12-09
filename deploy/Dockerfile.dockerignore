@@ -1,0 +1,22 @@
+# Build context exclusions for deploy/Dockerfile (the context is the repository root).
+.git
+.github
+.worktrees
+.security
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.vscode
+env
+venv
+/static
+/media
+*.sqlite
+*.sqlite3
+local_settings.py
+docker
+docker-compose*.yml
+docs
+tests
+deploy/.env
+deploy/backup

@@ -1,0 +1,17 @@
+# What the production image needs on top of requirements.txt: the WSGI server.
+# Self-hosting with deploy/compose.yml installs requirements.txt and this file, with
+# billing off, so requirements-billing.txt is not installed.
+#
+# requirements-production.txt is compiled from this file, from the top of the
+# repository, the same way as the other requirements files (see "Changing the
+# requirements" in README.md):
+#
+#   uv pip compile deploy/requirements-production.in --python-version 3.8 --python-platform linux --generate-hashes --exclude-newer 7d -o deploy/requirements-production.txt
+#
+# Do not edit requirements-production.txt by hand.
+
+# Keep anything both files install at the version requirements.txt pins.
+-c ../requirements.txt
+
+# 23.0.0 is the newest release, and it still supports Python 3.8.
+gunicorn==23.0.0

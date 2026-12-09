@@ -1,0 +1,124 @@
+# Savannah on one server with Docker. See docs/self-hosting.md.
+#
+#   cd deploy
+#   cp .env.example .env && chmod 600 .env   # then fill it in
+#   docker compose up -d --build
+#
+# Only Caddy publishes ports (80 and 443). The database, gunicorn and the backups
+# are reachable only on the compose network.
+name: savannah-prod
+
+x-app: &app
+  image: savannah-app:latest
+  env_file: .env
+  environment: &app-environment
+    DJANGO_SETTINGS_MODULE: savannah.settings
+    # Paths inside the containers, matched to the volumes below.
+    STATIC_ROOT: /srv/savannah/static
+    MEDIA_ROOT: /srv/savannah/media
+    DATABASE_HOST: db
+    DATABASE_PORT: "5432"
+  restart: unless-stopped
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+services:
+  db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DATABASE_NAME:?set DATABASE_NAME in deploy/.env}
+      POSTGRES_USER: ${DATABASE_USER:?set DATABASE_USER in deploy/.env}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    shm_size: 256m
+    logging: *logging
+
+  web:
+    <<: *app
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      <<: *app-environment
+      # Only the web service changes the schema and refreshes the static files.
+      SAVANNAH_RUN_MIGRATIONS: "true"
+      SAVANNAH_COLLECTSTATIC: "true"
+    volumes:
+      - static:/srv/savannah/static
+      - media:/srv/savannah/media
+    depends_on:
+      db:
+        condition: service_healthy
+
+  scheduler:
+    <<: *app
+    # Same image as web, which builds it.
+    pull_policy: never
+    command: ["supercronic", "-passthrough-logs", "/etc/savannah/crontab"]
+    volumes:
+      # process_uploads reads the files that people upload through the web service.
+      - media:/srv/savannah/media
+    healthcheck:
+      # supercronic is PID 1; if it stops, the container stops and restarts.
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+      # Wait for web, so that migrations have run before any job does.
+      web:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in deploy/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - static:/srv/static:ro
+      - media:/srv/media:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    logging: *logging
+
+  backup:
+    image: savannah-backup:latest
+    build:
+      context: ./backup
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+    volumes:
+      - backups:/backups
+      - media:/srv/media:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
+volumes:
+  pgdata:
+  static:
+  media:
+  backups:
+  caddy_data:
+  caddy_config:

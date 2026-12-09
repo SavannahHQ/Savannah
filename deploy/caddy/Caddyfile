@@ -1,0 +1,46 @@
+# Caddy in front of Savannah. Caddy gets and renews the HTTPS certificate for
+# SITE_DOMAIN by itself (Let's Encrypt or ZeroSSL), as long as the domain points at
+# this server and ports 80 and 443 are open.
+
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	# Static files, written to the shared volume by collectstatic when web starts.
+	handle_path /static/* {
+		root * /srv/static
+		header Cache-Control "public, max-age=86400"
+		file_server
+	}
+
+	# Media: only community icons and manager avatars are published. Everything else
+	# under MEDIA_ROOT, such as CSV files uploaded for import, is for Savannah's own
+	# use and is never served.
+	@public_media path /media/community_logos/* /media/manager_avatars/*
+	handle @public_media {
+		uri strip_prefix /media
+		root * /srv/media
+		file_server
+	}
+	handle /media/* {
+		respond 404
+	}
+
+	handle {
+		reverse_proxy web:8000 {
+			# Caddy passes the original Host header on and sets X-Forwarded-For
+			# itself. X-Forwarded-Proto is written out so that it is plain that Django
+			# is told the original scheme; Caddy replaces any value a client sends.
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	log {
+		output stdout
+	}
+}
