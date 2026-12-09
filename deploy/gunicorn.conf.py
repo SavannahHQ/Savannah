@@ -3,11 +3,12 @@
 import os
 
 bind = "0.0.0.0:8000"
-# Threaded workers: a request waiting on the database or on a slow page does not
-# hold up a whole process.
+# The threaded worker class, with one thread per worker by default: the same as
+# gunicorn's plain workers, but GUNICORN_THREADS can be raised later without
+# changing anything else.
 worker_class = "gthread"
 workers = int(os.environ.get("GUNICORN_WORKERS", "3"))
-threads = int(os.environ.get("GUNICORN_THREADS", "2"))
+threads = int(os.environ.get("GUNICORN_THREADS", "1"))
 # Some dashboard and report pages run long queries.
 timeout = int(os.environ.get("GUNICORN_TIMEOUT", "120"))
 graceful_timeout = 30

@@ -35,7 +35,9 @@ case "$debug_value" in
         ;;
 esac
 
-# A short key is easy to guess. Savannah itself only refuses an empty one.
+# A short key is easy to guess. Savannah's settings refuse one shorter than 50
+# characters when debug is off; this check also covers starting with debug on
+# (SAVANNAH_ALLOW_DEBUG), so the image never runs with a short key.
 key_length=$(printf '%s' "${DJANGO_SECRET_KEY:-}" | wc -c | tr -d ' ')
 if [ "$key_length" -lt 50 ]; then
     echo "entrypoint: DJANGO_SECRET_KEY in deploy/app.env is ${key_length} characters long; it needs at least 50." >&2

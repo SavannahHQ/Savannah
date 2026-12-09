@@ -39,10 +39,11 @@ x-app: &app
     DATABASE_NAME: ${DATABASE_NAME:?set DATABASE_NAME in deploy/.env}
     DATABASE_USER: ${DATABASE_USER:?set DATABASE_USER in deploy/.env}
     DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in deploy/.env}
-  # The image's files cannot be changed while it runs. /tmp holds the job locks.
+  # The image's files cannot be changed while it runs. /tmp holds the job locks and
+  # the uploads Django buffers to disk (up to Caddy's 25 MB limit each).
   read_only: true
   tmpfs:
-    - /tmp:size=64m,mode=1777
+    - /tmp:size=256m,mode=1777
   restart: unless-stopped
   logging: *logging
 
@@ -50,6 +51,10 @@ services:
   db:
     image: postgres:16-bookworm
     restart: unless-stopped
+    # Only what the image's entrypoint needs to set up the data directory and
+    # switch from root to the postgres user.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     security_opt:
       - no-new-privileges:true
     environment:
@@ -64,7 +69,9 @@ services:
       - ./db/10-savannah-role.sh:/docker-entrypoint-initdb.d/10-savannah-role.sh:ro
     networks: [internal]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d postgres"]
+      # Over TCP: during its first start PostgreSQL listens on the socket only, while
+      # it creates the database and roles, and is not ready for the others yet.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d postgres"]
       interval: 5s
       timeout: 5s
       retries: 30

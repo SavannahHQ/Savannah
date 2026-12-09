@@ -117,6 +117,8 @@ In `app.env`, at least:
 - The client IDs and secrets of the connectors you will use. Each provider's developer console asks for a callback address; it is on your `SITE_ROOT`.
 - `MAX_IMPORT_HISTORY_DAYS`: 45 to start with, see [Backfilling history](#backfilling-history).
 
+gunicorn starts 3 worker processes with one thread each (`GUNICORN_WORKERS`, `GUNICORN_THREADS`). Give it about two workers per CPU. The workers use gunicorn's threaded worker class, so `GUNICORN_THREADS` can be raised later to serve more requests at once with less memory; check that pages stay correct under load before relying on it.
+
 `backup.env` can stay as it is for now; see [Backups](#backups).
 
 Every variable is described in the example files. Keep the three files readable by their owner only (`chmod 600`, owned by the account that runs Compose) and never commit them (`deploy/.gitignore` ignores them).

@@ -3,6 +3,7 @@
 # happen to be in the checkout never end up in it.
 *
 
+!LICENSE
 !manage.py
 !requirements.txt
 !apiv1/

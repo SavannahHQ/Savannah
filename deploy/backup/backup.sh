@@ -199,10 +199,14 @@ SQL
 
     log "swapping: ${target} becomes ${previous}, ${staging} becomes ${target}"
     psql_admin -v target="$target" -v staging="$staging" -v previous="$previous" <<'SQL'
-SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+BEGIN;
+-- Disconnect anyone still connected (waiting up to 5 seconds each for them to
+-- go), then swap the names together: either both renames happen or neither.
+SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
     WHERE datname IN (:'target', :'staging') AND pid <> pg_backend_pid();
 ALTER DATABASE :"target" RENAME TO :"previous";
 ALTER DATABASE :"staging" RENAME TO :"target";
+COMMIT;
 SQL
     log "restore complete. The database as it was before is kept as ${previous};"
     log "remove it once you are satisfied: docker compose exec backup dropdb --maintenance-db=postgres ${previous}"
