@@ -5,20 +5,11 @@ from django.core.management.color import no_style
 from django.db import migrations
 
 
-def site_domains():
-    """Host names for the site, best first: the settings' own, then Django's default."""
-    candidates = [
-        getattr(settings, "SITE_DOMAIN", ""),
-        urlparse(getattr(settings, "SITE_ROOT", "")).hostname,
-        "example.com",
-    ]
-    return [domain for domain in candidates if domain]
-
-
 def add_current_site(apps, schema_editor):
     """Add the site that SITE_ID names, if the table has no row with that id.
 
-    Site domains are unique, so a host name another row already has is skipped.
+    Site domains are unique, so a host name another row already has is skipped,
+    as is one too long for the domain column.
     """
     site_id = getattr(settings, "SITE_ID", None)
     if site_id is None:
@@ -28,15 +19,23 @@ def add_current_site(apps, schema_editor):
     if sites.filter(pk=site_id).exists():
         return
     taken = set(sites.values_list("domain", flat=True))
+    candidates = [
+        getattr(settings, "SITE_DOMAIN", ""),
+        urlparse(getattr(settings, "SITE_ROOT", "")).hostname,
+        "example.com",
+    ]
+    max_domain = Site._meta.get_field("domain").max_length
     domain = next(
-        (domain for domain in site_domains() if domain not in taken),
-        "site-%s.example.com" % site_id,
+        (
+            candidate
+            for candidate in candidates
+            if candidate and len(candidate) <= max_domain and candidate not in taken
+        ),
+        f"site-{site_id}.example.com",
     )
-    sites.create(
-        pk=site_id,
-        domain=domain,
-        name=getattr(settings, "SITE_NAME", "") or domain,
-    )
+    max_name = Site._meta.get_field("name").max_length
+    name = (getattr(settings, "SITE_NAME", "") or domain)[:max_name]
+    sites.create(pk=site_id, domain=domain, name=name)
     # The row was given its id, so move the id sequence past it, as
     # django.contrib.sites does when it adds example.com.
     connection = schema_editor.connection
@@ -48,7 +47,6 @@ def add_current_site(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ("frontendv2", "0008_auto_20220303_1620"),
         ("sites", "0002_alter_domain_unique"),

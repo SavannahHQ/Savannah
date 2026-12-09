@@ -111,8 +111,8 @@ else:
 
 # django.contrib.sites is installed for the tip-of-the-day app (totd). With SITE_ID
 # set, the current site is this row rather than one looked up by the request's host
-# name. Migration frontendv2 0009 adds the row, from SITE_DOMAIN and SITE_NAME, if
-# the table has none with this id.
+# name. The migration frontendv2.0009_current_site adds the row, from SITE_DOMAIN
+# and SITE_NAME, if the table has none with this id.
 SITE_ID = 1
 
 # Application definition
