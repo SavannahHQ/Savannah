@@ -169,6 +169,49 @@ def test_websites_on_a_shared_host_need_the_same_path(acme):
     assert suggested_between(first, third).get().reason == "Website match: github.com/initech"
 
 
+def test_websites_need_the_whole_path_to_match(acme):
+    first = company(acme, "Initech", website="https://example.org/initech/one")
+    second = company(acme, "Hooli", website="https://example.org/initech/two")
+    third = company(acme, "Initech One", website="https://Example.org/initech/one/?ref=x#top")
+
+    suggest(acme)
+
+    assert not suggested_between(first, second).exists()
+    assert suggested_between(first, third).get().reason == (
+        "Website match: example.org/initech/one"
+    )
+
+
+def test_profiles_on_a_shared_platform_are_not_matched(acme):
+    first = company(acme, "Initech", website="https://www.linkedin.com/company/initech")
+    second = company(acme, "Hooli", website="https://linkedin.com/company/hooli/")
+
+    suggest(acme)
+
+    assert not suggested_between(first, second).exists()
+
+
+def test_a_shared_platform_on_its_own_is_not_a_website_match(acme):
+    first = company(acme, "Initech", website="https://github.com")
+    second = company(acme, "Hooli", website="https://github.com/")
+    platform = company(acme, "GitHub")
+
+    suggest(acme)
+
+    assert not suggested_between(first, second).exists()
+    assert not suggested_between(first, platform).exists()
+    assert not suggested_between(second, platform).exists()
+
+
+def test_a_shared_platform_domain_gives_no_stem(acme):
+    owner = company(acme, "Initech", "github.com")
+    platform = company(acme, "GitHub")
+
+    suggest(acme)
+
+    assert not suggested_between(owner, platform).exists()
+
+
 def test_a_name_that_is_another_company_s_domain_stem_is_a_match(acme):
     named = company(acme, "Hooli")
     owner = company(acme, "Hooli XYZ", "hooli.com")

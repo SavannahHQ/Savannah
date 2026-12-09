@@ -11,14 +11,16 @@ this order (the first rule that pairs them gives the reason):
 1. They share an email domain (CompanyDomains, compared case-insensitively,
    ignoring a leading "www."). Public email domains such as gmail.com
    (settings.PUBLIC_EMAIL_DOMAINS) never count.
-2. Their websites are on the same host, ignoring "www.". When a website has a
-   path, the first path segment has to match too, so github.com/acme and
-   github.com/globex are not the same website. Public email domains never count.
+2. Their websites are on the same host, ignoring "www.", with the same path,
+   ignoring a trailing slash, the query and the fragment. So
+   linkedin.com/company/acme and linkedin.com/company/initech are not the same
+   website. Public email domains never count, and nor does the bare host of a
+   platform that many organisations share (SHARED_PLATFORM_HOSTS).
 3. Their names normalise to the same key (see name_keys).
 4. One company's name normalises to the stem of another company's domain or
    website host: "Acquia" and a company with the domain acquia.com. Stems are
    taken only from hosts of the form name.tld or name.co.tld, so a host such
-   as acme.github.io gives no stem.
+   as acme.github.io gives no stem, and never from a shared platform's host.
 
 Containment is never enough: "Acme" and "Acme Labs" are not suggested.
 """
@@ -47,6 +49,15 @@ GENERIC_WORDS = frozenset((
 # Second-level labels that come before a country code, as in example.co.uk.
 SECOND_LEVEL_LABELS = frozenset(("co", "com", "org", "net", "ac", "gov", "edu"))
 
+# Hosts where many organisations have a page. Only a path on one of these says
+# which organisation a website belongs to: the bare host is never a website
+# match, and it gives no domain stem.
+SHARED_PLATFORM_HOSTS = frozenset((
+    "linkedin.com", "facebook.com", "github.com", "gitlab.com", "twitter.com",
+    "x.com", "medium.com", "sites.google.com", "youtube.com", "instagram.com",
+    "crunchbase.com",
+))
+
 # Keys shorter than this are never compared: short names collide too easily.
 MIN_KEY_LENGTH = 4
 
@@ -66,6 +77,11 @@ def _public_domains():
 
 def _strip_www(host):
     return host[4:] if host.startswith("www.") else host
+
+
+def _is_shared_platform(host):
+    host = _strip_www(host)
+    return any(host == shared or host.endswith("." + shared) for shared in SHARED_PLATFORM_HOSTS)
 
 
 def _registered_labels(host):
@@ -124,7 +140,7 @@ def normalise_domain(domain):
 
 def website_key(website):
     """(key, host) for a website, or None. The key is the host without "www.",
-    plus the first path segment when there is one."""
+    plus the path without a trailing slash; the query and fragment are ignored."""
     try:
         parts = urlsplit(_fold(website or ""))
         host = parts.hostname
@@ -135,12 +151,16 @@ def website_key(website):
     host = _strip_www(host.strip("."))
     if not host or host in _public_domains():
         return None
-    segment = parts.path.strip("/").split("/")[0]
-    return (host + "/" + segment if segment else host), host
+    path = parts.path.rstrip("/")
+    if not path:
+        return None if _is_shared_platform(host) else (host, host)
+    return host + path, host
 
 
 def domain_stem(host):
     """The name part of a host, such as "acquia" for acquia.com, or None."""
+    if _is_shared_platform(host):
+        return None
     labels = _registered_labels(host)
     if len(labels) != 1:
         return None
