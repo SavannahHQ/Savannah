@@ -5,6 +5,11 @@
 {$SITE_DOMAIN} {
 	encode zstd gzip
 
+	# The largest request accepted, for example a CSV file uploaded for import.
+	request_body {
+		max_size 25MB
+	}
+
 	# Static files, written to the shared volume by collectstatic when web starts.
 	handle_path /static/* {
 		root * /srv/static
@@ -14,31 +19,47 @@
 
 	# Media: only community icons and manager avatars are published. Everything else
 	# under MEDIA_ROOT, such as CSV files uploaded for import, is for Savannah's own
-	# use and is never served.
+	# use and is never served. Published files are served as plain files that a
+	# browser must not run as a page.
 	@public_media path /media/community_logos/* /media/manager_avatars/*
 	handle @public_media {
 		uri strip_prefix /media
 		root * /srv/media
+		header {
+			X-Content-Type-Options nosniff
+			Content-Security-Policy "default-src 'none'"
+		}
 		file_server
 	}
 	handle /media/* {
 		respond 404
 	}
 
+	# Everything else goes to gunicorn. Caddy passes the original Host header on and
+	# sets X-Forwarded-For and X-Forwarded-Proto itself, replacing any value a
+	# client sends; Django reads X-Forwarded-Proto to know a request used HTTPS.
 	handle {
 		reverse_proxy web:8000 {
-			# Caddy passes the original Host header on and sets X-Forwarded-For
-			# itself. X-Forwarded-Proto is written out so that it is plain that Django
-			# is told the original scheme; Caddy replaces any value a client sends.
-			header_up X-Forwarded-Proto {scheme}
+			request_buffers 4MB
 		}
 	}
 
-	# Django sets the security headers (X-Frame-Options, X-Content-Type-Options,
-	# Referrer-Policy, and HSTS from SECURE_HSTS_SECONDS); Caddy leaves them alone.
+	# Django sets the security headers of its pages (X-Frame-Options,
+	# X-Content-Type-Options, Referrer-Policy, and HSTS from SECURE_HSTS_SECONDS).
 	header -Server
 
+	# Access logs contain request addresses; treat them as sensitive.
 	log {
 		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete auth_token
+					delete code
+					delete state
+				}
+			}
+		}
 	}
 }

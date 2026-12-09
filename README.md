@@ -4,6 +4,8 @@ Join the beta testing program at [SavannahHQ.com](https://savannahhq.com)
 
 ![Community Dashboard](./docs/screenshots/Dashboard.png)
 
+To run Savannah for your own community on a server, with HTTPS, scheduled imports and backups, follow [Self-hosting Savannah](docs/self-hosting.md), which uses the Docker files in `deploy/`.
+
 ## Create a Development environment
 
 To get started running Savannah in your development environment, first create a Python 3.8 virtualenv (the requirements are pinned for that version):
@@ -89,7 +91,7 @@ To auto-tag conversations & contributions, run:
 
 ## Configuring Savannah with environment variables
 
-`savannah/settings.py` reads its settings from environment variables, so a production installation needs no settings module of its own: run it with `DJANGO_SETTINGS_MODULE=savannah.settings`. A variable that is not set, or is set to nothing, keeps the default, which is the development setup described above. Yes/no variables take `true`, `1`, `yes` or `on` and `false`, `0`, `no` or `off`; Savannah refuses to start with a value it does not understand.
+`savannah/settings.py` reads its settings from environment variables, so a production installation needs no settings module of its own: run it with `DJANGO_SETTINGS_MODULE=savannah.settings`. The Docker deployment in [docs/self-hosting.md](docs/self-hosting.md) sets these through `deploy/app.env`. A variable that is not set, or is set to nothing, keeps the default, which is the development setup described above. Yes/no variables take `true`, `1`, `yes` or `on` and `false`, `0`, `no` or `off`; Savannah refuses to start with a value it does not understand.
 
 For production, set at least:
 

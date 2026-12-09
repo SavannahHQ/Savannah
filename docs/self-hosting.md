@@ -2,15 +2,19 @@
 
 This guide runs Savannah on one Linux server with Docker, using the files in `deploy/`. Billing is off: there are no plans and every community is unlimited.
 
+The image runs Python 3.8, the newest version Savannah's pinned dependencies support. Python 3.8 is end-of-life: the Python project no longer publishes security fixes for it. Moving to a newer Python is planned; until then, keep the rest of the image up to date as described under [Upgrades](#upgrades).
+
 What runs, all from `deploy/compose.yml`:
 
 | Service | What it does |
 | --- | --- |
-| `db` | PostgreSQL 16. Not reachable from outside the server. |
+| `db` | PostgreSQL 16. Not reachable from outside the server, and not from Caddy. Savannah connects as a role that owns its database but is not a PostgreSQL administrator. |
 | `web` | Savannah under gunicorn. On start it runs Django's deployment checks, applies migrations and collects the static files. |
 | `scheduler` | The same image, running the periodic jobs (imports, tagging, reports) with [supercronic](https://github.com/aptible/supercronic). |
 | `caddy` | The only service with open ports (80 and 443). Gets the HTTPS certificate, forwards requests to `web` and serves the static files and the published media files itself. |
-| `backup` | A nightly `pg_dump` and media archive, kept on the server and, optionally, copied encrypted to S3-compatible object storage with [restic](https://restic.net). |
+| `backup` | A nightly `pg_dump` and media archive, kept on the server and, optionally, copied encrypted to S3-compatible object storage with [restic](https://restic.net). The only service that uses PostgreSQL's administrator account. |
+
+`web` and `scheduler` run as an unprivileged user on a read-only file system, and every service runs without the Linux capabilities it does not need.
 
 ## Server requirements
 
@@ -27,8 +31,28 @@ Everything below was written for Ubuntu 24.04 LTS, and works the same on any dis
 
 On an OVHcloud VPS with Ubuntu 24.04:
 
-- **SSH keys only.** Add your public key when ordering, or later to `~/.ssh/authorized_keys` of the `ubuntu` user. Check that you can log in with the key, then set `PasswordAuthentication no` and `PermitRootLogin no` in `/etc/ssh/sshd_config.d/00-hardening.conf` and run `sudo systemctl restart ssh`.
-- **Firewall, twice.** In the OVHcloud Control Panel, enable the Network Firewall for the server's IP and allow only TCP 22, 80 and 443 and UDP 443 (HTTP/3), plus established connections. On the server, do the same with ufw:
+- **SSH keys only.** Add your public key when ordering, or later to `~/.ssh/authorized_keys` of the `ubuntu` user, and check that you can log in with it. Then set `PasswordAuthentication no`, `KbdInteractiveAuthentication no` and `PermitRootLogin no` in `/etc/ssh/sshd_config.d/00-hardening.conf`. Keep your current SSH session open, check the configuration and restart:
+
+  ```
+  sudo sshd -t && sudo systemctl restart ssh
+  ```
+
+  Log in again from a second terminal before you close the first one, so that a mistake cannot lock you out.
+- **Firewall, twice.** In the OVHcloud Control Panel, enable the [Edge Network Firewall](https://docs.ovhcloud.com/en/guides/bare-metal-cloud/dedicated-servers/firewall-network) for the server's IPv4 address. It is stateless: it does not know which packets answer a connection the server opened, and it lets through anything that no rule refuses. So the rules must allow the answers the server needs as well as the ports it serves, and end with a rule that refuses the rest. Rules are checked in order:
+
+  | Priority | Action | Protocol | Port | Why |
+  | --- | --- | --- | --- | --- |
+  | 0 | Accept | TCP | established | Answers to the server's own connections (importers, email, backups) |
+  | 1 | Accept | TCP | destination 22 | SSH |
+  | 2 | Accept | TCP | destination 80 | HTTP, for the certificate and the redirect to HTTPS |
+  | 3 | Accept | TCP | destination 443 | HTTPS |
+  | 4 | Accept | UDP | destination 443 | HTTP/3 |
+  | 5 | Accept | UDP | source 53 | Answers from DNS servers |
+  | 6 | Accept | UDP | source 123 | Answers from time servers (NTP) |
+  | 7 | Accept | ICMP | | Ping and path MTU discovery |
+  | 19 | Refuse | IPv4 | | Everything else |
+
+  This firewall filters IPv4. On the server, ufw covers IPv4 and IPv6:
 
   ```
   sudo ufw default deny incoming
@@ -61,33 +85,53 @@ Create an `A` record (and an `AAAA` record if the server has IPv6) for the name 
 git clone https://github.com/SavannahHQ/Savannah.git /opt/savannah
 cd /opt/savannah/deploy
 cp .env.example .env
-chmod 600 .env
+cp app.env.example app.env
+cp backup.env.example backup.env
+chmod 600 .env app.env backup.env
 ```
 
-Edit `.env`. At least:
+The settings are in three files, so that each service sees only the secrets it needs:
 
-- `DJANGO_SECRET_KEY` and `DATABASE_PASSWORD`: long random values, for example from `openssl rand -base64 48 | tr -d '/+='` (avoid `$` in values; compose treats it as a variable).
-- `DJANGO_DEBUG=false`. The image will not start web or the scheduler otherwise, because Savannah runs in debug mode when the variable is not set.
-- `SITE_DOMAIN`, `DJANGO_ALLOWED_HOSTS` (the same name) and `SITE_ROOT` (`https://` and the name, no slash at the end).
-- `SECURE_HSTS_SECONDS`: the example says a year. On day one use `300`, and raise it to `31536000` once you have logged in over HTTPS and everything works.
+| File | Holds | Read by |
+| --- | --- | --- |
+| `.env` | `SITE_DOMAIN`, the database name, Savannah's database role and password, PostgreSQL's administrator and password | Docker Compose, which passes each value only to the services that need it |
+| `app.env` | Savannah's settings: the secret key, the site, email, connectors | `web` and `scheduler` |
+| `backup.env` | Backup times, monitoring addresses, object storage keys and the backup encryption password | `backup` |
+
+Generate every secret with Python's `secrets` module, which gives values without `$` or quotes (Compose would treat a `$` as a variable):
+
+```
+python3 -c "import secrets; print(secrets.token_urlsafe(64))"   # DJANGO_SECRET_KEY
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"   # each password
+```
+
+In `.env`, set `SITE_DOMAIN`, `DATABASE_PASSWORD` and `POSTGRES_ADMIN_PASSWORD`. Compose refuses to start while one of them is empty. The database and both roles are created on the first start with these values; changing them in `.env` later does not change them in PostgreSQL.
+
+In `app.env`, at least:
+
+- `DJANGO_SECRET_KEY`: at least 50 characters. The image does not start with an empty or shorter key.
+- `DJANGO_DEBUG=false`. The image does not start `web` or the scheduler otherwise, because Savannah runs in debug mode when the variable is not set.
+- `DJANGO_ALLOWED_HOSTS` (the same name as `SITE_DOMAIN`) and `SITE_ROOT` (`https://` and the name, no slash at the end).
+- `SECURE_HSTS_SECONDS` stays at `300` until you have logged in over HTTPS and everything works; then raise it to `31536000`.
 - The email settings, `DEFAULT_FROM_EMAIL`, `SERVER_EMAIL` and `ADMINS`.
 - The client IDs and secrets of the connectors you will use. Each provider's developer console asks for a callback address; it is on your `SITE_ROOT`.
 - `MAX_IMPORT_HISTORY_DAYS`: 45 to start with, see [Backfilling history](#backfilling-history).
 
-Every variable is described in `.env.example`. The file holds every secret Savannah has: keep it readable by its owner only (`chmod 600`) and never commit it (`deploy/.gitignore` ignores it).
+`backup.env` can stay as it is for now; see [Backups](#backups).
+
+Every variable is described in the example files. Keep the three files readable by their owner only (`chmod 600`, owned by the account that runs Compose) and never commit them (`deploy/.gitignore` ignores them).
 
 ## First start
 
 ```
 cd /opt/savannah/deploy
-docker compose build
 docker compose up -d
 docker compose ps
 ```
 
-The first build takes a few minutes. `web` runs the migrations before gunicorn starts, so it takes a minute to become healthy; `caddy` and `scheduler` wait for it. Follow along with `docker compose logs -f web caddy`. When Caddy logs `certificate obtained successfully`, open `https://<SITE_DOMAIN>/login/`.
+`up` builds the images first; the first build takes a few minutes. `web` runs the migrations before gunicorn starts, so it takes a minute to become healthy; `caddy` and `scheduler` wait for it. Follow along with `docker compose logs -f web caddy`. When Caddy logs `certificate obtained successfully`, open `https://<SITE_DOMAIN>/login/`.
 
-If `web` keeps restarting, `docker compose logs web` shows why: usually a setting in `.env` that Savannah refuses (it names the variable), or an error from Django's deployment checks.
+If `web` keeps restarting, `docker compose logs web` shows why: usually a setting in `app.env` that Savannah or the image refuses (it names the variable), or an error from Django's deployment checks.
 
 ## The first user and the community
 
@@ -147,6 +191,10 @@ docker compose exec scheduler savannah-job level_check
 docker compose exec scheduler savannah-job --lock import import github
 ```
 
+Always run imports in the scheduler container, never with `docker compose exec web` or `docker compose run`: the lock that keeps imports apart only works inside one container.
+
+To be told when a scheduled job fails, set `SAVANNAH_JOB_FAILURE_URL` in `app.env` to an address that accepts a POST, for example a [Healthchecks.io](https://healthchecks.io) check's `/fail` address or a chat webhook.
+
 ## Backfilling history
 
 The first import of a channel goes back `MAX_IMPORT_HISTORY_DAYS` days, newest activity first. 45 days gets a new installation going in minutes rather than hours. Once it is running, bring in a year of history by importing one source at a time again with `--full`, which imports each of the source's channels from `MAX_IMPORT_HISTORY_DAYS` days ago. Already imported activity is updated, not duplicated.
@@ -172,7 +220,7 @@ Then, one source at a time:
        savannah-job --lock import import discourse --full --source 3
    ```
 
-   Use the plugin name of the source (`discourse`, `stackexchange`, `reddit`, `slack`, `github` and so on). Run it in the scheduler container and through `savannah-job --lock import`, as shown: it then waits for a scheduled import that is already running, and the scheduled imports wait for it instead of failing. `-e` sets the longer history for this run only; the hourly imports keep the value in `.env`.
+   Use the plugin name of the source (`discourse`, `stackexchange`, `reddit`, `slack`, `github` and so on). Run it in the scheduler container and through `savannah-job --lock import`, as shown: it then waits for a scheduled import that is already running, and the scheduled imports wait for it instead of failing. `-e` sets the longer history for this run only; the hourly imports keep the value in `app.env`.
 
 3. When it has finished, run the processing that the nightly jobs would do, in this order, so that the dashboards reflect the new history:
 
@@ -186,33 +234,38 @@ Then, one source at a time:
 
 A good order is Discourse, Stack Exchange, Reddit and Slack, with GitHub last: GitHub's hourly rate limit makes a large organisation's history take several hours, with pauses of up to an hour while the limit resets.
 
-To make every new channel start with a longer history from now on, set `MAX_IMPORT_HISTORY_DAYS` in `.env` and run `docker compose up -d` to restart the services with it.
+To make every new channel start with a longer history from now on, set `MAX_IMPORT_HISTORY_DAYS` in `app.env` and run `docker compose up -d` to restart the services with it.
 
 ## Backups
 
 Every day at `BACKUP_TIME` (02:30 UTC by default) the `backup` service writes two files to the `backups` volume:
 
-- `savannah-db-<time>.dump`: the database, from `pg_dump --format=custom`.
+- `savannah-db-<time>.dump`: the database, from `pg_dump --format=custom`. It is read back with `pg_restore --list` straight away, so a truncated dump counts as a failed backup.
 - `savannah-media-<time>.tar.gz`: the media files (community icons, avatars, uploaded import files).
 
-Files older than `BACKUP_KEEP_DAYS` (14) days are deleted. To make a backup now, for example before an upgrade:
+The files are readable by the backup service's user only. When the off-site copy is on, it is made first; then local files older than `BACKUP_KEEP_DAYS` (14) days are deleted. To make a backup now, for example before an upgrade:
 
 ```
 docker compose exec backup savannah-backup now
 docker compose exec backup ls -lh /backups
 ```
 
+To be warned when backups stop, set `BACKUP_HEARTBEAT_URL` in `backup.env` to an address that a monitoring service expects to be called every day (a [Healthchecks.io](https://healthchecks.io) check, for example), and `BACKUP_FAILURE_URL` to its failure address. The backup service calls the first after every good backup and the second after a failed one.
+
 The backups volume is on the same disk as the database, so it does not protect against losing the server. For that, turn on the off-site copies.
 
 ### Off-site copies (S3-compatible object storage)
 
-When `BACKUP_S3_BUCKET` is set, each nightly backup is also sent to that bucket with restic, which encrypts it on the server with `BACKUP_RESTIC_PASSWORD` before sending. restic keeps 14 daily, 8 weekly and 12 monthly snapshots (change with `BACKUP_S3_KEEP_*`). With `BACKUP_S3_BUCKET` empty, this step is skipped and the log says so.
+When `BACKUP_S3_BUCKET` is set, each nightly backup is also sent to that bucket with restic, which encrypts it on the server with `BACKUP_RESTIC_PASSWORD` before sending. restic keeps 14 daily, 8 weekly and 12 monthly snapshots (change with `BACKUP_S3_KEEP_*`), and every Sunday it reads back 5% of the stored data to check it. With `BACKUP_S3_BUCKET` empty, this step is skipped and the log says so.
 
 For OVHcloud Object Storage:
 
 1. In the Control Panel, under Public Cloud, create an Object Storage user with read and write rights and note its access key and secret key.
 2. Create an S3 bucket in the region you want (a different one from the server's data centre gives more protection), for example `mautic-savannah-backups` in Gravelines.
-3. In `.env`:
+3. Protect the backups from someone who gets hold of the server and its key. Either:
+   - turn on versioning for the bucket, with a lifecycle rule that removes old versions after, say, 30 days, or Object Lock with a retention period: deleted or overwritten backups can then still be recovered; or
+   - give the server a key that can write but not delete, set `BACKUP_S3_PRUNE=false` in `backup.env`, and remove old snapshots from another machine with a key that can (`restic forget --prune` with the same `--keep-*` options). Check that a backup still succeeds with the restricted key.
+4. In `backup.env`:
 
    ```
    BACKUP_S3_ENDPOINT=https://s3.gra.io.cloud.ovh.net
@@ -220,11 +273,11 @@ For OVHcloud Object Storage:
    BACKUP_S3_BUCKET=mautic-savannah-backups
    BACKUP_S3_ACCESS_KEY=...
    BACKUP_S3_SECRET_KEY=...
-   BACKUP_RESTIC_PASSWORD=<a long random value>
+   BACKUP_RESTIC_PASSWORD=<generated as above>
    ```
 
-4. **Store `BACKUP_RESTIC_PASSWORD` somewhere other than the server**, for example in the project's password manager. Without it the off-site copies cannot be decrypted by anyone, including you.
-5. Run `docker compose up -d backup` to restart the service with the new settings, then `docker compose exec backup savannah-backup now`. The first run creates the restic repository. Check it with:
+5. **Store `BACKUP_RESTIC_PASSWORD` somewhere other than the server**, for example in the project's password manager. Without it the off-site copies cannot be decrypted by anyone, including you.
+6. Run `docker compose up -d backup` to restart the service with the new settings, then `docker compose exec backup savannah-backup now`. The first run creates the restic repository. Check it with:
 
    ```
    docker compose exec backup savannah-backup restic snapshots
@@ -234,7 +287,7 @@ Other S3-compatible services (Scaleway, Backblaze B2, AWS) work the same way wit
 
 ### Restoring
 
-Restore onto a running installation, or onto a new server prepared as in [Configuration](#configuration) with the same `.env`.
+Restore onto a running installation, or onto a new server prepared as in [Configuration](#configuration) with the same three settings files.
 
 1. Stop everything that uses the database, and keep `db` and `backup` running:
 
@@ -243,7 +296,13 @@ Restore onto a running installation, or onto a new server prepared as in [Config
    docker compose up -d db backup
    ```
 
-2. If the backup is not on this server, fetch it from the off-site copy. This writes the files to `/backups/restore/backups/` in the backups volume:
+2. Choose the backup. Local backups are in `/backups`:
+
+   ```
+   docker compose exec backup ls -l /backups
+   ```
+
+   If the backup is not on this server, fetch it from the off-site copy. restic restores the files under their original path, so they appear in `/backups/restore/backups/`:
 
    ```
    docker compose exec backup savannah-backup restic snapshots
@@ -251,12 +310,18 @@ Restore onto a running installation, or onto a new server prepared as in [Config
    docker compose exec backup ls -l /backups/restore/backups
    ```
 
-   Use a snapshot ID instead of `latest` for an older one.
+   Use a snapshot ID instead of `latest` for an older one. In the next two steps, use the path of the file you chose, for example `/backups/savannah-db-20261209T023000Z.dump` for a local backup or `/backups/restore/backups/savannah-db-20261209T023000Z.dump` for one fetched from the off-site copy.
 
-3. Restore the database. This drops the database and creates it again from the dump:
+3. Restore the database:
 
    ```
    docker compose exec backup savannah-backup restore-db /backups/savannah-db-20261209T023000Z.dump --yes
+   ```
+
+   The dump is restored into a new database first. Only when that has worked is it swapped in under Savannah's database name; the database it replaces is kept under a name ending in `_before_restore_<time>`, which the command prints. If the restore fails, Savannah's database is left as it was. The command refuses to run while anything else is connected to the database; stop `web` and `scheduler` as in step 1 (or add `--force` to disconnect them). Once you are satisfied with the restored data, remove the old database:
+
+   ```
+   docker compose exec backup dropdb --maintenance-db=postgres savannah_before_restore_20261209T101500Z
    ```
 
 4. Restore the media files. Extract them as the web container's user, so that their owner is right:
@@ -268,43 +333,50 @@ Restore onto a running installation, or onto a new server prepared as in [Config
    ```
 
 5. Start everything again: `docker compose up -d`. `web` applies any migrations the dump is missing, if the code is newer than the backup.
+6. If you fetched files from the off-site copy, delete them: `docker compose exec backup rm -rf /backups/restore`.
 
 Try a restore on a spare server now and then: a backup that has never been restored is a hope, not a backup.
 
 ## Upgrades
 
 ```
-cd /opt/savannah
-docker compose -f deploy/compose.yml exec backup savannah-backup now
+cd /opt/savannah/deploy
+docker compose exec backup savannah-backup now
 git pull
-cd deploy
-docker compose build --pull
+docker compose pull db caddy
+docker compose build --pull --no-cache
 docker compose up -d
 docker compose logs -f web
 ```
 
-`--pull` also fetches security updates of the base images. `web` applies new migrations and collects the new static files when it starts, and `scheduler` starts again once `web` is healthy. Read the release notes and compare `.env.example` with your `.env` for new settings before upgrading.
+- `pull db caddy` fetches the current images for the tags in `compose.yml`. PostgreSQL is pinned to its major version (16), so this brings its minor releases; Caddy is pinned to an exact version, which changes only when `compose.yml` does.
+- `build --pull --no-cache` rebuilds Savannah's image and the backup image from freshly pulled base images and installs the Debian security updates published since. Without `--no-cache`, Docker would reuse the layers of the previous build, updates included as they were then.
+- `up -d` replaces the containers whose image or settings changed. `web` applies new migrations and collects the new static files when it starts, and `scheduler` starts again once `web` is healthy.
+
+Run this regularly, at least monthly, even without a new Savannah version, for the security updates. Read the release notes and compare the example files with your settings files for new settings before upgrading.
 
 To go back, check out the previous version, build and start it, and if the new version had changed the database, restore the backup made before the upgrade.
 
-Images of PostgreSQL and Caddy are pinned in `compose.yml` (PostgreSQL by major version, so `build --pull` and `up -d` bring its minor updates). Moving to a new PostgreSQL major version needs a dump and restore: make a backup, stop everything, change the image, remove the `pgdata` volume (`docker volume rm savannah-prod_pgdata`), start `db` and `backup`, and restore as above.
+Moving to a new PostgreSQL major version needs a dump and restore: make a backup, stop everything, change the image of `db` (and the `FROM` line of `deploy/backup/Dockerfile`, which must match), remove the `pgdata` volume (`docker volume rm savannah-prod_pgdata`), start `db` and `backup`, and restore as above.
 
 ## Logs and troubleshooting
 
 - `docker compose logs -f web scheduler caddy backup`. Docker keeps up to 100 MB of logs per service.
-- A management command: `docker compose exec web python manage.py <command>`.
+- A management command: `docker compose exec web python manage.py <command>`. Imports and other scheduled jobs are the exception: run those in the scheduler container, as described under [Scheduled jobs](#scheduled-jobs).
+- Access logs (Caddy's, in `docker compose logs caddy`) contain request addresses; treat them as sensitive.
 - Django's deployment checks: `docker compose exec web python manage.py check --deploy`. They also run every time `web` starts, and an error stops it.
-- To see Django's debug pages while troubleshooting, set `DJANGO_DEBUG=true` and `SAVANNAH_ALLOW_DEBUG=true` in `.env` and run `docker compose up -d`. Anyone who can reach the site then sees internal details on error pages: block access or keep it short, and put both back afterwards.
+- To see Django's debug pages while troubleshooting, set `DJANGO_DEBUG=true` and `SAVANNAH_ALLOW_DEBUG=true` in `app.env` and run `docker compose up -d`. Anyone who can reach the site then sees internal details on error pages: block access or keep it short, and put both back afterwards.
 
 ## Security checklist
 
-- [ ] Only ports 22, 80 and 443 are open, in the provider's firewall and on the server (ufw). Check from another machine with `nmap -Pn <server>`.
+- [ ] Only ports 22, 80 and 443 are open, in the provider's firewall (ending with a rule that refuses everything else) and on the server (ufw). Check from another machine with `nmap -Pn <server>`.
 - [ ] `db` and `web` have no `ports:` in `compose.yml`; `docker compose ps` shows published ports only for `caddy`.
 - [ ] SSH accepts keys only, and root cannot log in.
 - [ ] Security updates install automatically (`unattended-upgrades`).
-- [ ] Secrets are only in `deploy/.env`, which is `chmod 600`, owned by the account that runs compose, and not in Git.
+- [ ] Secrets are only in `deploy/.env`, `deploy/app.env` and `deploy/backup.env`, which are `chmod 600`, owned by the account that runs Compose, and not in Git.
 - [ ] `DJANGO_DEBUG=false` and `DJANGO_SECRET_KEY` is a long random value used nowhere else.
 - [ ] `SECURE_HSTS_SECONDS` is raised to `31536000` once HTTPS works.
 - [ ] Email goes through a transactional provider with SPF and DKIM.
-- [ ] Off-site backups are on, `BACKUP_RESTIC_PASSWORD` is stored off the server, and a restore has been tried.
+- [ ] Off-site backups are on, the bucket keeps deleted versions (or the server's key cannot delete), `BACKUP_RESTIC_PASSWORD` is stored off the server, backups are monitored, and a restore has been tried.
+- [ ] Images are rebuilt with security updates at least monthly (see [Upgrades](#upgrades)).
 - [ ] Only people who need it have a superuser account, and the Django admin (`/admin/`) uses strong passwords.

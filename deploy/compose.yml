@@ -1,46 +1,75 @@
 # Savannah on one server with Docker. See docs/self-hosting.md.
 #
 #   cd deploy
-#   cp .env.example .env && chmod 600 .env   # then fill it in
-#   docker compose up -d --build
+#   cp .env.example .env && cp app.env.example app.env && cp backup.env.example backup.env
+#   chmod 600 .env app.env backup.env     # then fill them in
+#   docker compose up -d
 #
-# Only Caddy publishes ports (80 and 443). The database, gunicorn and the backups
-# are reachable only on the compose network.
+# Only Caddy publishes ports (80 and 443). Caddy is on the "edge" network with web
+# only; the database is on the "internal" network, which Caddy is not on.
+#
+# Where each setting comes from (each has one place):
+#   deploy/Dockerfile   what the image is: settings module, file paths, billing off
+#   compose.yml         how the services find each other: DATABASE_HOST, DATABASE_PORT
+#   .env                SITE_DOMAIN and the database credentials, which several
+#                       services need; compose hands each service only its own
+#   app.env             Savannah's settings and secrets (web and scheduler only)
+#   backup.env          backup settings and object storage secrets (backup only)
 name: savannah-prod
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+
 x-app: &app
+  <<: *hardening
   image: savannah-app:latest
-  env_file: .env
+  env_file: app.env
   environment: &app-environment
-    DJANGO_SETTINGS_MODULE: savannah.settings
-    # Paths inside the containers, matched to the volumes below.
-    STATIC_ROOT: /srv/savannah/static
-    MEDIA_ROOT: /srv/savannah/media
+    SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in deploy/.env}
     DATABASE_HOST: db
     DATABASE_PORT: "5432"
+    DATABASE_NAME: ${DATABASE_NAME:?set DATABASE_NAME in deploy/.env}
+    DATABASE_USER: ${DATABASE_USER:?set DATABASE_USER in deploy/.env}
+    DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in deploy/.env}
+  # The image's files cannot be changed while it runs. /tmp holds the job locks.
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,mode=1777
   restart: unless-stopped
-  logging: &logging
-    driver: json-file
-    options:
-      max-size: "20m"
-      max-file: "5"
+  logging: *logging
 
 services:
   db:
     image: postgres:16-bookworm
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
-      POSTGRES_DB: ${DATABASE_NAME:?set DATABASE_NAME in deploy/.env}
-      POSTGRES_USER: ${DATABASE_USER:?set DATABASE_USER in deploy/.env}
-      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in deploy/.env}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:?set POSTGRES_ADMIN_USER in deploy/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in deploy/.env}
+      # Read by db/10-savannah-role.sh on the first start only.
+      SAVANNAH_DB_NAME: ${DATABASE_NAME:?set DATABASE_NAME in deploy/.env}
+      SAVANNAH_DB_USER: ${DATABASE_USER:?set DATABASE_USER in deploy/.env}
+      SAVANNAH_DB_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in deploy/.env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./db/10-savannah-role.sh:/docker-entrypoint-initdb.d/10-savannah-role.sh:ro
+    networks: [internal]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d postgres"]
       interval: 5s
       timeout: 5s
       retries: 30
     shm_size: 256m
+    mem_limit: 2g
     logging: *logging
 
   web:
@@ -48,6 +77,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+    pull_policy: build
     environment:
       <<: *app-environment
       # Only the web service changes the schema and refreshes the static files.
@@ -56,6 +86,8 @@ services:
     volumes:
       - static:/srv/savannah/static
       - media:/srv/savannah/media
+    networks: [edge, internal]
+    mem_limit: 1g
     depends_on:
       db:
         condition: service_healthy
@@ -68,6 +100,8 @@ services:
     volumes:
       # process_uploads reads the files that people upload through the web service.
       - media:/srv/savannah/media
+    networks: [internal]
+    mem_limit: 1g
     healthcheck:
       # supercronic is PID 1; if it stops, the container stops and restarts.
       disable: true
@@ -81,6 +115,10 @@ services:
   caddy:
     image: caddy:2.11.9-alpine
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in deploy/.env}
     ports:
@@ -93,27 +131,45 @@ services:
       - media:/srv/media:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks: [edge]
+    mem_limit: 256m
     depends_on:
       web:
         condition: service_healthy
     logging: *logging
 
   backup:
+    <<: *hardening
     image: savannah-backup:latest
     build:
       context: ./backup
+    pull_policy: build
     restart: unless-stopped
-    env_file: .env
+    env_file: backup.env
     environment:
-      DATABASE_HOST: db
-      DATABASE_PORT: "5432"
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_ADMIN_USER:?set POSTGRES_ADMIN_USER in deploy/.env}
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in deploy/.env}
+      PGDATABASE: ${DATABASE_NAME:?set DATABASE_NAME in deploy/.env}
+      # The role that owns Savannah's database, so that a restore gives it back.
+      SAVANNAH_DB_OWNER: ${DATABASE_USER:?set DATABASE_USER in deploy/.env}
     volumes:
       - backups:/backups
       - media:/srv/media:ro
+    networks: [internal]
+    mem_limit: 512m
     depends_on:
       db:
         condition: service_healthy
     logging: *logging
+
+networks:
+  # Caddy and web. Caddy reaches gunicorn here and nothing else.
+  edge:
+  # Everything that talks to the database. Not "internal: true", because the
+  # importers, email and the off-site backups need to reach the internet.
+  internal:
 
 volumes:
   pgdata:

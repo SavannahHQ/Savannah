@@ -1,10 +1,13 @@
 # gunicorn settings for the Savannah web service. Values can be changed per
-# deployment with the environment variables named below, set in deploy/.env.
+# deployment with the environment variables named below, set in deploy/app.env.
 import os
 
 bind = "0.0.0.0:8000"
+# Threaded workers: a request waiting on the database or on a slow page does not
+# hold up a whole process.
+worker_class = "gthread"
 workers = int(os.environ.get("GUNICORN_WORKERS", "3"))
-threads = int(os.environ.get("GUNICORN_THREADS", "1"))
+threads = int(os.environ.get("GUNICORN_THREADS", "2"))
 # Some dashboard and report pages run long queries.
 timeout = int(os.environ.get("GUNICORN_TIMEOUT", "120"))
 graceful_timeout = 30
@@ -16,6 +19,7 @@ worker_tmp_dir = "/dev/shm"
 # Django learns that a request arrived over HTTPS from the X-Forwarded-Proto header
 # that Caddy sets (SECURE_PROXY_SSL_HEADER in savannah/settings.py).
 
-accesslog = "-"
+# Caddy keeps the access log; gunicorn logs only its own errors.
+accesslog = None
 errorlog = "-"
 loglevel = os.environ.get("LOG_LEVEL", "info").lower()

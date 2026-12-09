@@ -6,10 +6,20 @@
 #
 #   docker build -f deploy/Dockerfile -t savannah-app .
 #
-# Billing is off: requirements-billing.txt is not installed.
+# Billing is off: requirements-billing.txt is not installed, so the image sets
+# BILLING_ENABLED=false itself. The image also owns the settings module and the
+# paths of the static and media files, which match the volumes in compose.yml.
 
-# Python 3.8 is the newest interpreter the pinned dependencies support.
+# Python 3.8 is the newest interpreter the pinned dependencies support. It no longer
+# receives security fixes from the Python project; moving to a newer Python is
+# planned separately.
 FROM python:3.8-slim-bookworm
+
+# The Debian packages of the base image as they are today, not as they were when
+# the base image was last published.
+RUN apt-get update \
+    && apt-get -y upgrade \
+    && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

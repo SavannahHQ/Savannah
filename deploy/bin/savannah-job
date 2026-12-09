@@ -11,6 +11,9 @@
 # because "manage.py import" allows only one import at a time in a container and
 # fails at once if another is running; waiting turns that failure into a queue.
 #
+# When a job fails and SAVANNAH_JOB_FAILURE_URL is set, that address is sent a POST
+# whose body names the job and its exit status, for a monitoring service.
+#
 # Run it by hand the same way, inside the scheduler container, for example:
 #   docker compose exec scheduler savannah-job --lock import import github --full --source 3
 set -u
@@ -38,7 +41,14 @@ status=$?
 if [ "$status" -eq 75 ] && [ -n "$lock" ]; then
     echo "job skipped: ${job} (lock '${lock}' still held after ${SAVANNAH_LOCK_WAIT:-3300}s)"
     exit 0
-else
-    echo "job end: ${job} status=${status} seconds=$(( $(date +%s) - start ))"
+fi
+echo "job end: ${job} status=${status} seconds=$(( $(date +%s) - start ))"
+
+if [ "$status" -ne 0 ] && [ -n "${SAVANNAH_JOB_FAILURE_URL:-}" ]; then
+    python - "$SAVANNAH_JOB_FAILURE_URL" "Savannah job failed: ${job} (exit status ${status})" <<'PY' \
+        || echo "job failure report could not be sent"
+import sys, urllib.request
+urllib.request.urlopen(urllib.request.Request(sys.argv[1], data=sys.argv[2].encode()), timeout=15)
+PY
 fi
 exit "$status"

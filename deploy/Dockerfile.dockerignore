@@ -1,22 +1,31 @@
-# Build context exclusions for deploy/Dockerfile (the context is the repository root).
-.git
-.github
-.worktrees
-.security
+# Build context for deploy/Dockerfile (the context is the repository root).
+# An allow-list: only what the image needs is sent to the build, so files that
+# happen to be in the checkout never end up in it.
+*
+
+!manage.py
+!requirements.txt
+!apiv1/
+!billing/
+!corm/
+!demo/
+!frontendv2/
+!savannah/
+!simple_ga/
+!deploy/requirements-production.txt
+!deploy/docker-entrypoint.sh
+!deploy/bin/
+!deploy/gunicorn.conf.py
+!deploy/crontab
+
+# Never, even inside the directories above.
 **/__pycache__
 **/*.pyc
-.pytest_cache
-.vscode
-env
-venv
-/static
-/media
-*.sqlite
-*.sqlite3
-local_settings.py
-docker
-docker-compose*.yml
-docs
-tests
-deploy/.env
-deploy/backup
+**/.env*
+**/*.env
+**/*.dump
+**/*.pem
+**/*.key
+**/*.sqlite
+**/*.sqlite3
+**/local_settings.py

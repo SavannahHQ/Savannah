@@ -1,2 +1,4 @@
 # Secrets for this server. Never commit them.
 .env
+app.env
+backup.env

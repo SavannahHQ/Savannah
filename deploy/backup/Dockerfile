@@ -4,6 +4,11 @@
 # plus restic for the optional encrypted copy to S3-compatible object storage.
 FROM postgres:16-bookworm
 
+RUN apt-get update \
+    && apt-get -y upgrade \
+    && apt-get install -y --no-install-recommends ca-certificates curl bzip2 \
+    && rm -rf /var/lib/apt/lists/*
+
 # restic, pinned by version and SHA-256 (the values in the release's SHA256SUMS).
 ARG TARGETARCH
 ARG RESTIC_VERSION=0.19.1
@@ -16,17 +21,18 @@ RUN set -eu; \
       arm64) sum="$RESTIC_SHA256_ARM64" ;; \
       *) echo "No restic checksum for $arch" >&2; exit 1 ;; \
     esac; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates curl bzip2; \
     curl -fsSL -o /tmp/restic.bz2 \
       "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_${arch}.bz2"; \
     echo "${sum}  /tmp/restic.bz2" | sha256sum -c -; \
     bunzip2 -c /tmp/restic.bz2 > /usr/local/bin/restic; \
     chmod 0755 /usr/local/bin/restic; \
-    rm /tmp/restic.bz2; \
-    apt-get purge -y --auto-remove curl bzip2; \
-    rm -rf /var/lib/apt/lists/*
+    rm /tmp/restic.bz2
 
 COPY backup.sh /usr/local/bin/savannah-backup
+
+# Runs as the image's unprivileged postgres user. /backups is created here so that
+# the backups volume starts out owned by it; the media volume is mounted read-only.
+RUN mkdir -p /backups && chown postgres:postgres /backups && chmod 0700 /backups
+USER postgres
 ENTRYPOINT ["savannah-backup"]
 CMD ["schedule"]
