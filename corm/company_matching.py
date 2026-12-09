@@ -189,9 +189,10 @@ def domain_stem(host):
 
 
 def _better(company, other):
-    """The company that should survive a merge: more members, then more domains, then the older one."""
+    """The company that should survive a merge: a staff company, then a tagged
+    one, then the one with more members, then more domains, then the older one."""
     def rank(c):
-        return (c.member_count, c.domain_count, -c.id)
+        return (c.is_staff, c.tag_id is not None, c.member_count, c.domain_count, -c.id)
     return company if rank(company) >= rank(other) else other
 
 

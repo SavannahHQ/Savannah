@@ -10,7 +10,7 @@ from django.urls import reverse
 from notifications.models import Notification
 
 from corm.company_matching import domain_stem, name_keys, normalise_name
-from corm.models import Company, CompanyDomains, Member, Suggestion, SuggestCompanyMerge
+from corm.models import Company, CompanyDomains, Member, Suggestion, SuggestCompanyMerge, Tag
 
 pytestmark = pytest.mark.django_db
 
@@ -327,6 +327,67 @@ def test_the_company_with_more_members_is_kept(acme):
 
     assert suggestion.destination_company == newer
     assert suggestion.source_company == older
+
+
+def test_a_staff_company_is_kept_ahead_of_one_with_more_members(acme):
+    staff = company(acme, "Initech", members=1)
+    staff.is_staff = True
+    staff.save()
+    tagged = company(acme, "initech", members=3)
+    tagged.tag = Tag.objects.create(community=acme.community, name="initech", color="ff0000")
+    tagged.save()
+    bigger = company(acme, "INITECH", members=5)
+
+    suggest(acme)
+
+    assert suggested_between(staff, tagged).get().destination_company == staff
+    assert suggested_between(staff, bigger).get().destination_company == staff
+
+
+def test_a_tagged_company_is_kept_ahead_of_one_with_more_members(acme):
+    tagged = company(acme, "Initech", members=1)
+    tagged.tag = Tag.objects.create(community=acme.community, name="initech", color="ff0000")
+    tagged.save()
+    bigger = company(acme, "initech", members=3)
+
+    suggest(acme)
+
+    assert suggested_between(tagged, bigger).get().destination_company == tagged
+
+
+def test_accepting_keeps_the_merged_company_s_staff_flag_and_tag(acme):
+    kept = company(acme, "Initech", members=1)
+    merged = company(acme, "initech", members=1)
+    merged.is_staff = True
+    merged.tag = Tag.objects.create(community=acme.community, name="initech", color="ff0000")
+    merged.save()
+    suggestion = SuggestCompanyMerge.objects.create(
+        community=acme.community, source_company=merged, destination_company=kept
+    )
+
+    suggestion.accept(acme.owner)
+
+    kept.refresh_from_db()
+    assert kept.is_staff
+    assert kept.tag == merged.tag
+
+
+def test_accepting_keeps_the_kept_company_s_own_tag(acme):
+    kept = company(acme, "Initech")
+    kept.tag = Tag.objects.create(community=acme.community, name="kept", color="00ff00")
+    kept.save()
+    merged = company(acme, "initech")
+    merged.tag = Tag.objects.create(community=acme.community, name="merged", color="ff0000")
+    merged.save()
+    suggestion = SuggestCompanyMerge.objects.create(
+        community=acme.community, source_company=merged, destination_company=kept
+    )
+
+    suggestion.accept(acme.owner)
+
+    kept.refresh_from_db()
+    assert kept.tag.name == "kept"
+    assert not kept.is_staff
 
 
 def test_with_as_many_members_the_company_with_more_domains_is_kept(acme):
