@@ -14,6 +14,7 @@ from django.contrib import messages
 from django.conf import settings
 from django import forms
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.utils.html import format_html
 
 from corm.models import *
@@ -53,6 +54,8 @@ class NewUserForm(UserCreationForm):
         super(UserCreationForm, self).__init__(*args, **kwargs)
         self.fields['email'].required = True
 
+@sensitive_post_parameters('password', 'password1', 'password2')
+@sensitive_variables('raw_password')
 def login(request):
     next_view = 'home'
     if 'next' in request.GET:
@@ -124,6 +127,7 @@ def password_reset_request(request):
     return render(request, 'savannahv2/password_reset.html', context)
 
 
+@sensitive_post_parameters('new_password1', 'new_password2')
 def reset_password(request, request_key):
     try:
         reset = PasswordResetRequest.objects.get(key=request_key)

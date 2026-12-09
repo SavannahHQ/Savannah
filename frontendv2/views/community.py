@@ -10,6 +10,7 @@ from django import forms
 from django.contrib.auth import authenticate, login as login_user, logout as logout_user
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm, PasswordChangeForm
 from django.contrib.auth.views import PasswordResetView as DjangoPasswordResetView
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Div, HTML
 
@@ -144,6 +145,8 @@ class AcceptManager(SavannahView):
         self.community = get_object_or_404(Community, id=community_id)
         self.active_tab = "community"
 
+    @sensitive_post_parameters('password', 'password1', 'password2')
+    @sensitive_variables('raw_password')
     def as_view(request, community_id):
         view = AcceptManager(request, community_id)
         context = {
@@ -395,6 +398,7 @@ class ManagerPasswordChange(SavannahView):
                 self._form = PasswordChangeForm(user=self.request.user)
         return self._form
 
+    @sensitive_post_parameters('old_password', 'new_password1', 'new_password2')
     @login_required
     def as_view(request, community_id):
         view = ManagerPasswordChange(request, community_id)

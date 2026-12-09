@@ -44,3 +44,28 @@ def test_login_form_rejects_unknown_user(client, acme):
     )
 
     assert not response.wsgi_request.user.is_authenticated
+
+
+@pytest.mark.parametrize(
+    "url, hidden",
+    [
+        (reverse("login"), ["password", "password1", "password2"]),
+        (
+            reverse("reset_password", kwargs={"request_key": "unknown"}),
+            ["new_password1", "new_password2"],
+        ),
+        (
+            reverse("manager_accept", kwargs={"community_id": 0}),
+            ["password", "password1", "password2"],
+        ),
+        (
+            reverse("manager_password", kwargs={"community_id": 0}),
+            ["old_password", "new_password1", "new_password2"],
+        ),
+    ],
+)
+def test_passwords_are_left_out_of_error_reports(client, url, hidden):
+    """The views that receive passwords mark them for Django to hide in error reports."""
+    response = client.get(url)
+
+    assert list(response.wsgi_request.sensitive_post_parameters) == hidden
