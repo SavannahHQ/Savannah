@@ -1,5 +1,6 @@
 import datetime
 import time
+import types
 
 import pytest
 
@@ -25,16 +26,25 @@ PULL_REQUEST = {
 }
 
 
-def test_github_import_waits_for_the_rate_limit_to_reset(acme, paged_web, monkeypatch):
-    """A long backfill that uses up GitHub's hourly allowance carries on after the reset."""
+RATE_LIMITED = (
+    403,
+    {"X-RateLimit-Remaining": "0"},
+    {"message": "API rate limit exceeded"},
+)
+
+
+def rate_limited(reset=None):
+    status, headers, body = RATE_LIMITED
+    if reset is not None:
+        headers = {**headers, "X-RateLimit-Reset": str(reset)}
+    return (status, headers, body)
+
+
+@pytest.fixture
+def repository(acme, paged_web, monkeypatch):
+    """A GitHub repository channel; `waits` lists every pause the importer takes."""
     waits = []
-    monkeypatch.setattr("corm.plugins.github.sleep", waits.append, raising=False)
-    reset = int(time.time()) + 120
-    paged_web.replies[ISSUES_URL] = [
-        (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset)},
-         {"message": "API rate limit exceeded"}),
-        (200, {}, [PULL_REQUEST]),
-    ]
+    monkeypatch.setattr("corm.plugins.github.sleep", waits.append)
     paged_web.replies[COMMENTS_URL] = [(200, {}, [])]
     paged_web.replies[USER_URL] = [
         (200, {}, {"name": "Linus", "email": None, "avatar_url": None, "company": None})
@@ -49,12 +59,82 @@ def test_github_import_waits_for_the_rate_limit_to_reset(acme, paged_web, monkey
     channel = Channel.objects.create(
         source=source, name="widgets", origin_id="https://github.com/acme/widgets"
     )
+    return types.SimpleNamespace(channel=channel, waits=waits, web=paged_web)
 
-    GithubImporter(source).import_channel(
-        channel, datetime.datetime.utcnow() - datetime.timedelta(days=365)
+
+def import_repository(repository, full_import=False):
+    importer = GithubImporter(repository.channel.source)
+    importer.full_import = full_import
+    importer.import_channel(
+        repository.channel, datetime.datetime.utcnow() - datetime.timedelta(days=365)
     )
 
-    assert len(waits) == 1 and 100 <= waits[0] <= 130
-    pull_request = Contribution.objects.get(channel=channel)
+
+def test_github_import_waits_for_the_rate_limit_to_reset(repository):
+    """An import that uses up GitHub's hourly allowance carries on after the reset."""
+    repository.web.replies[ISSUES_URL] = [
+        rate_limited(int(time.time()) + 120),
+        (200, {}, [PULL_REQUEST]),
+    ]
+
+    import_repository(repository)
+
+    assert len(repository.waits) == 1 and 100 <= repository.waits[0] <= 122
+    pull_request = Contribution.objects.get(channel=repository.channel)
     assert pull_request.title == "Fix the installer"
     assert pull_request.author.name == "Linus"
+
+
+@pytest.mark.parametrize(
+    "reset,shortest,longest",
+    [
+        (None, 60, 61),
+        ("soon", 60, 61),
+        (-30, 1, 1),
+        (7200, 3601, 3601),
+    ],
+    ids=["no reset time", "unreadable reset time", "reset passed", "reset far off"],
+)
+def test_a_backfill_waits_as_long_as_the_reset_time_says(
+    repository, reset, shortest, longest
+):
+    """A minute when GitHub gives no usable reset time, and never more than an hour."""
+    if isinstance(reset, int):
+        reset = int(time.time()) + reset
+    repository.web.replies[ISSUES_URL] = [
+        rate_limited(reset),
+        (200, {}, [PULL_REQUEST]),
+    ]
+
+    import_repository(repository, full_import=True)
+
+    assert len(repository.waits) == 1
+    assert shortest <= repository.waits[0] <= longest
+
+
+def test_an_hourly_import_does_not_wait_long_for_the_rate_limit(repository):
+    """A regular import gives up rather than hold up the other imports for an hour."""
+    repository.web.replies[ISSUES_URL] = [
+        rate_limited(int(time.time()) + 3000),
+        (200, {}, [PULL_REQUEST]),
+    ]
+
+    with pytest.raises(RuntimeError, match="403"):
+        import_repository(repository)
+
+    assert repository.waits == []
+
+
+def test_github_import_retries_only_once_after_waiting(repository):
+    """Still refused after the wait, the import fails instead of waiting again."""
+    repository.web.replies[ISSUES_URL] = [
+        rate_limited(int(time.time()) + 60),
+        rate_limited(int(time.time()) + 60),
+        (200, {}, [PULL_REQUEST]),
+    ]
+
+    with pytest.raises(RuntimeError, match="403"):
+        import_repository(repository)
+
+    assert len(repository.waits) == 1
+    assert sum(url.startswith(ISSUES_URL) for url in repository.web.requests) == 2

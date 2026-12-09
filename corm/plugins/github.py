@@ -20,6 +20,8 @@ GITHUB_MEMBER_ORGS_URL = 'https://api.github.com/users/%(username)s/orgs'
 GITHUB_ISSUES_URL = 'https://api.github.com/repos/%(owner)s/%(repo)s/issues?state=all&since=%(since)s&page=%(page)s'
 GITHUB_REPOS_URL = 'https://api.github.com/orgs/%(owner)s/repos?sort=pushed&direction=desc&page=%(page)s'
 GITHUB_TIMESTAMP = '%Y-%m-%dT%H:%M:%SZ'
+GITHUB_LONGEST_RATE_LIMIT_WAIT = 3601  # seconds; GitHub resets the limit every hour
+GITHUB_LONGEST_INCREMENTAL_WAIT = 300
 
 AUTHORIZATION_BASE_URL = 'https://github.com/login/oauth/authorize'
 TOKEN_URL = 'https://github.com/login/oauth/access_token'
@@ -224,13 +226,18 @@ class GithubImporter(PluginImporter):
     def api_call(self, path):
         resp = self.api_request(path, headers=self.API_HEADERS)
         if resp.status_code in (403, 429) and resp.headers.get('X-RateLimit-Remaining') == '0':
-            # The hourly allowance is used up, which a long import can do: wait until
-            # GitHub resets it (at most an hour) and try again.
+            # The hourly allowance is used up, which a long import can do. A backfill
+            # waits until GitHub resets it (at most an hour) and tries again; a regular
+            # import only waits a few minutes, so as not to hold up the other imports,
+            # and otherwise fails and starts from the same place next time.
             try:
                 reset = int(resp.headers.get('X-RateLimit-Reset'))
             except (TypeError, ValueError):
                 reset = time() + 60
-            sleep(min(max(reset - time(), 0) + 1, 3601))
+            wait = min(max(reset - time(), 0) + 1, GITHUB_LONGEST_RATE_LIMIT_WAIT)
+            if not self.full_import and wait > GITHUB_LONGEST_INCREMENTAL_WAIT:
+                raise RuntimeError("Github API returned %s: rate limit reached, resets in %d minutes" % (resp.status_code, wait // 60))
+            sleep(wait)
             resp = self.api_request(path, headers=self.API_HEADERS)
         return resp
 
