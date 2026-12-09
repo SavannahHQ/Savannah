@@ -40,6 +40,8 @@ JIRA_ISSUE_PATH = '/rest/api/3/issue/%s'
 JIRA_BROWSE_PATH = '/browse/%s'
 JIRA_PROFILE_PATH = '/jira/people/%s'
 JIRA_PROJECT_PAGE_SIZE = 50
+# A search is never followed for more pages than this, whatever Jira answers.
+JIRA_MAX_SEARCH_PAGES = 10000
 JIRA_ISSUE_FIELDS = 'summary,assignee,reporter,resolutiondate,status'
 # JQL dates are read in the time zone of the account the token belongs to, which may be
 # anything, so each import overlaps the previous one by this much. Contributions are
@@ -48,7 +50,7 @@ JIRA_IMPORT_OVERLAP = datetime.timedelta(days=1)
 JIRA_MAX_RETRY_AFTER = 60
 
 CONTRIBUTION_TYPE_NAME = 'Issue Completed'
-SITE_LABEL = re.compile(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?$')
+SITE_LABEL = re.compile(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?')
 
 
 class JiraAPIError(Exception):
@@ -67,7 +69,7 @@ def normalise_site(value):
     """
     invalid = ValidationError('Enter a Jira Cloud site, such as https://your-site.atlassian.net')
     value = (value or '').strip()
-    if not value:
+    if not value or not value.isascii() or any(character.isspace() or not character.isprintable() for character in value):
         raise invalid
     if '://' not in value:
         value = 'https://' + value
@@ -75,7 +77,7 @@ def normalise_site(value):
         parts = urlsplit(value)
         port = parts.port
     except ValueError:
-        raise invalid
+        raise invalid from None
     host = (parts.hostname or '').lower()
     if '.' not in host:
         host += JIRA_CLOUD_DOMAIN
@@ -83,14 +85,14 @@ def normalise_site(value):
         raise invalid
     if not host.endswith(JIRA_CLOUD_DOMAIN):
         raise invalid
-    if not SITE_LABEL.match(host[:-len(JIRA_CLOUD_DOMAIN)]):
+    if not SITE_LABEL.fullmatch(host[:-len(JIRA_CLOUD_DOMAIN)]):
         raise invalid
     return 'https://%s' % host
 
 
-def retry_after(resp, fallback):
+def retry_after(response, fallback):
     try:
-        seconds = int(resp.headers.get('Retry-After', ''))
+        seconds = int(response.headers.get('Retry-After', ''))
     except ValueError:
         return fallback
     return max(0, min(seconds, JIRA_MAX_RETRY_AFTER))
@@ -121,25 +123,25 @@ def jira_get(server, email, token, api_path, params=None, retries=None, timeout=
                 timeout=timeout,
                 allow_redirects=False,
             )
-        except requests.RequestException as e:
-            raise JiraAPIError('Could not reach Jira (%s)' % e.__class__.__name__) from None
+        except requests.RequestException as error:
+            raise JiraAPIError('Could not reach Jira (%s)' % error.__class__.__name__) from None
 
-    resp = get()
+    response = get()
     backoff_time = 0
-    while resp.status_code == 429 and retries > 0:
+    while response.status_code == 429 and retries > 0:
         retries -= 1
         backoff_time += backoff_seconds
         if settings.DEBUG:
             print("API backoff, %s retries remaining" % retries)
-        sleep(retry_after(resp, backoff_time))
-        resp = get()
+        sleep(retry_after(response, backoff_time))
+        response = get()
 
-    if resp.status_code in (401, 403):
-        raise JiraAPIError('Jira did not accept the email address and API token (HTTP %s)' % resp.status_code)
-    if resp.status_code != 200:
-        raise JiraAPIError('Jira answered with HTTP %s' % resp.status_code)
+    if response.status_code in (401, 403):
+        raise JiraAPIError('Jira did not accept the email address and API token (HTTP %s)' % response.status_code)
+    if response.status_code != 200:
+        raise JiraAPIError('Jira answered with HTTP %s' % response.status_code)
     try:
-        return resp.json()
+        return response.json()
     except ValueError:
         raise JiraAPIError('Jira sent an answer that is not JSON') from None
 
@@ -178,12 +180,12 @@ class JiraForm(forms.ModelForm):
         return normalise_site(self.cleaned_data.get('server'))
 
     def clean_auth_id(self):
-        email = (self.cleaned_data.get('auth_id') or '').strip()
+        email = self.cleaned_data['auth_id'].strip()
         validate_email(email)
         return email
 
     def clean_auth_secret(self):
-        return (self.cleaned_data.get('auth_secret') or '').strip()
+        return self.cleaned_data['auth_secret'].strip()
 
 
 class SourceAdd(SavannahView):
@@ -203,8 +205,8 @@ class SourceAdd(SavannahView):
                 source = form.save(commit=False)
                 try:
                     source_get(source, JIRA_MYSELF_PATH, retries=0, timeout=10)
-                except JiraAPIError as e:
-                    form.add_error('auth_secret', 'Unable to connect to Jira: %s' % e)
+                except JiraAPIError as error:
+                    form.add_error('auth_secret', 'Unable to connect to Jira: %s' % error)
                 else:
                     if not source.name:
                         source.name = urlsplit(source.server).hostname
@@ -261,6 +263,7 @@ class JiraPlugin(BasePlugin):
                 'startAt': start_at,
                 'maxResults': JIRA_PROJECT_PAGE_SIZE,
                 'orderBy': 'name',
+                'expand': 'description',
             }, retries=0, timeout=10)
             projects = data.get('values') or []
             for project in projects:
@@ -291,12 +294,12 @@ class JiraImporter(PluginImporter):
     def get(self, api_path, params=None):
         return source_get(self.source, api_path, params, retries=self.API_BACKOFF_ATTEMPTS, verbose=bool(self.verbosity))
 
-    def strptime(self, dtimestamp):
+    def strptime(self, resolved_at):
         """Jira gives times like 2026-11-02T10:00:00.000+0100; store them as UTC."""
         try:
-            tstamp = datetime.datetime.strptime(dtimestamp, '%Y-%m-%dT%H:%M:%S.%f%z')
+            tstamp = datetime.datetime.strptime(resolved_at, '%Y-%m-%dT%H:%M:%S.%f%z')
         except ValueError:
-            tstamp = datetime.datetime.strptime(dtimestamp, '%Y-%m-%dT%H:%M:%S%z')
+            tstamp = datetime.datetime.strptime(resolved_at, '%Y-%m-%dT%H:%M:%S%z')
         tstamp = tstamp.astimezone(datetime.timezone.utc)
         if not settings.USE_TZ:
             tstamp = tstamp.replace(tzinfo=None)
@@ -330,12 +333,13 @@ class JiraImporter(PluginImporter):
             'maxResults': setting('JIRA_PAGE_SIZE', 100),
         }
         seen_tokens = set()
-        while True:
+        for _page in range(JIRA_MAX_SEARCH_PAGES):
             data = self.get(JIRA_SEARCH_PATH, params)
-            for issue in data.get('issues') or []:
+            issues = data.get('issues') or []
+            for issue in issues:
                 self.import_issue(channel, issue)
             token = data.get('nextPageToken')
-            if data.get('isLast') or not token or token in seen_tokens:
+            if data.get('isLast') or not issues or not token or token in seen_tokens:
                 break
             seen_tokens.add(token)
             params = dict(params, nextPageToken=token)
@@ -345,7 +349,12 @@ class JiraImporter(PluginImporter):
         key = issue.get('key')
         if not key or not issue.get('id') or not fields.get('resolutiondate'):
             return
-        completed_at = self.strptime(fields['resolutiondate'])
+        try:
+            completed_at = self.strptime(fields['resolutiondate'])
+        except (TypeError, ValueError):
+            if self.verbosity:
+                print("Skipping %s: its resolution date could not be read" % key)
+            return
         # Credit goes to whoever the issue is assigned to when it is completed. The
         # reporter asked for the work rather than did it, so an unassigned issue is skipped.
         assignee = self.make_jira_member(fields.get('assignee'), channel, completed_at)
@@ -353,7 +362,7 @@ class JiraImporter(PluginImporter):
             return
         server = self.source.server.rstrip('/')
         title = '%s: %s' % (key, (fields.get('summary') or '').replace("\x00", "\N{REPLACEMENT CHARACTER}"))
-        contrib, _ = Contribution.objects.update_or_create(
+        contribution, _ = Contribution.objects.update_or_create(
             origin_id=server + JIRA_ISSUE_PATH % quote(str(issue['id']), safe=''),
             community=self.community,
             source=self.source,
@@ -367,5 +376,5 @@ class JiraImporter(PluginImporter):
             },
         )
         if channel.tag:
-            contrib.tags.add(channel.tag)
-        contrib.update_activity()
+            contribution.tags.add(channel.tag)
+        contribution.update_activity()

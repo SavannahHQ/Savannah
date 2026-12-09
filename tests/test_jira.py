@@ -9,6 +9,7 @@ import pytest
 from django.urls import reverse
 
 from corm.models import Channel, Contact, Contribution, ContributionType, Source
+from corm.plugins import jira
 from corm.plugins.jira import JiraImporter, JiraPlugin
 
 pytestmark = pytest.mark.django_db
@@ -155,6 +156,11 @@ def test_credentials_jira_rejects_are_a_form_error(owner_client, acme, web):
         "https://mautic.atlassian.net:8443",
         "https://user@mautic.atlassian.net",
         "https://127.0.0.1",
+        "https://mautic.atlassian.net.",
+        "https://evil.com\\.atlassian.net",
+        "https://a.b.atlassian.net",
+        "https://mäutic.atlassian.net",
+        "mautic\n.atlassian.net",
     ],
 )
 def test_only_atlassian_cloud_sites_are_accepted(owner_client, acme, web, server):
@@ -163,6 +169,44 @@ def test_only_atlassian_cloud_sites_are_accepted(owner_client, acme, web, server
 
     assert response.status_code == 200
     assert "Enter a Jira Cloud site" in response.content.decode()
+    assert web.requests == []
+    assert not jira_sources().exists()
+
+
+def test_a_redirect_from_jira_is_not_followed(owner_client, acme, web):
+    """A redirect answering the credential check is an error, and its target is not asked."""
+    web.responses[("GET", MYSELF)] = (
+        "text/html",
+        b"",
+        302,
+        {"Location": "http://169.254.169.254/latest/meta-data/"},
+    )
+
+    response = add_site(owner_client, acme.community)
+
+    assert "HTTP 302" in response.content.decode()
+    assert len(web.requests) == 1
+    assert not jira_sources().exists()
+
+
+def test_a_rate_limited_credential_check_is_a_form_error(owner_client, acme, web, monkeypatch):
+    """When Jira limits the rate while a site is added, the form says so and does not wait."""
+    monkeypatch.setattr(jira, "sleep", lambda seconds: pytest.fail("slept"))
+    web.responses[("GET", MYSELF)] = ("application/json", b"{}", 429, {"Retry-After": "5"})
+
+    response = add_site(owner_client, acme.community)
+
+    assert "HTTP 429" in response.content.decode()
+    assert len(web.requests) == 1
+    assert not jira_sources().exists()
+
+
+def test_a_logged_out_visitor_is_sent_to_log_in(client, acme, web):
+    """Posting the form without logging in adds nothing and asks Jira nothing."""
+    response = add_site(client, acme.community)
+
+    assert response.status_code == 302
+    assert reverse("jira_auth") in response.url
     assert web.requests == []
     assert not jira_sources().exists()
 
@@ -197,13 +241,21 @@ def test_a_site_is_not_added_past_the_source_limit(globex_client, globex, web):
 
 
 def test_projects_are_listed_as_channels_across_pages(jira_source, web):
+    """Every page of projects is listed, each with its description."""
     def projects(request):
         if query_of(request).get("startAt", "0") == "0":
             return as_json(
                 {
                     "startAt": 0,
                     "isLast": False,
-                    "values": [{"id": "10001", "key": "MAUT", "name": "Mautic"}],
+                    "values": [
+                        {
+                            "id": "10001",
+                            "key": "MAUT",
+                            "name": "Mautic",
+                            "description": "The Mautic project",
+                        }
+                    ],
                 }
             )
         return as_json(
@@ -224,10 +276,13 @@ def test_projects_are_listed_as_channels_across_pages(jira_source, web):
         ("10001", "Mautic (MAUT)", False),
         ("10002", "Documentation (DOCS)", True),
     ]
+    assert channels[0]["topic"] == "The Mautic project"
+    assert query_of(web.requests[0])["expand"] == "description"
     assert query_of(web.requests[1])["startAt"] == "1"
 
 
 def test_the_channels_page_lists_the_projects(owner_client, acme, jira_source, web):
+    """Project names are shown on the channels page as text."""
     web.responses[("GET", PROJECTS)] = as_json(
         {"isLast": True, "values": [{"id": "10002", "key": "DOCS", "name": "Docs & <b>Guides</b>"}]}
     )
@@ -244,6 +299,7 @@ def test_the_channels_page_lists_the_projects(owner_client, acme, jira_source, w
 
 
 def test_completed_issues_become_contributions_of_their_assignee(channel, web):
+    """Each completed issue is credited to its assignee; unassigned and app-assigned ones are not."""
     web.responses[("GET", SEARCH)] = as_json(
         {
             "isLast": True,
@@ -286,6 +342,7 @@ def test_completed_issues_become_contributions_of_their_assignee(channel, web):
 
 
 def test_results_are_followed_page_by_page(channel, web):
+    """The search is followed with nextPageToken until Jira says it is the last page."""
     def search(request):
         token = query_of(request).get("nextPageToken")
         if token is None:
@@ -320,7 +377,111 @@ def test_a_repeated_page_token_stops_the_import(channel, web):
     assert Contribution.objects.filter(source=channel.source).count() == 1
 
 
+def test_a_page_without_issues_ends_the_search(channel, web):
+    """A page with no issues is the last one followed, even if it carries a token."""
+    web.responses[("GET", SEARCH)] = as_json({"nextPageToken": "more", "issues": []})
+
+    JiraImporter(channel.source).import_channel(channel, datetime.datetime(2026, 11, 1))
+
+    assert len(searches(web)) == 1
+
+
+def test_the_number_of_pages_is_capped(channel, web, monkeypatch):
+    """A search that never ends is cut off after JIRA_MAX_SEARCH_PAGES pages."""
+    monkeypatch.setattr(jira, "JIRA_MAX_SEARCH_PAGES", 3)
+    pages = iter(range(1, 20))
+
+    def search(request):
+        number = next(pages)
+        return as_json(
+            {
+                "nextPageToken": f"page-{number + 1}",
+                "issues": [issue(number, ALICE, "2026-11-02T10:00:00.000+0000")],
+            }
+        )
+
+    web.responses[("GET", SEARCH)] = search
+
+    JiraImporter(channel.source).import_channel(channel, datetime.datetime(2026, 11, 1))
+
+    assert len(searches(web)) == 3
+    assert Contribution.objects.filter(source=channel.source).count() == 3
+
+
+def test_an_issue_with_an_unreadable_date_is_skipped(channel, web):
+    """An issue whose resolution date cannot be read is left out, and the others still import."""
+    channel.first_import = channel.last_import = datetime.datetime.utcnow()
+    channel.save()
+    web.responses[("GET", SEARCH)] = as_json(
+        {
+            "isLast": True,
+            "issues": [
+                issue(1, ALICE, "<b>not-a-date</b>"),
+                issue(2, BOB, "2026-11-03T10:00:00.000+0000"),
+            ],
+        }
+    )
+
+    JiraImporter(channel.source).run()
+
+    channel.refresh_from_db()
+    assert [c.title for c in Contribution.objects.filter(source=channel.source)] == [
+        "MAUT-2: Issue number 2"
+    ]
+    assert "not-a-date" not in (channel.import_failed_message or "")
+
+
+def test_a_rate_limited_search_waits_at_most_a_minute(channel, web, monkeypatch):
+    """A 429 is retried after Retry-After seconds, capped at 60."""
+    slept = []
+    monkeypatch.setattr(jira, "sleep", slept.append)
+    answers = iter(
+        [
+            ("application/json", b"{}", 429, {"Retry-After": "99999"}),
+            as_json({"isLast": True, "issues": [issue(1, ALICE, "2026-11-02T10:00:00.000+0000")]}),
+        ]
+    )
+    web.responses[("GET", SEARCH)] = lambda request: next(answers)
+
+    JiraImporter(channel.source).import_channel(channel, datetime.datetime(2026, 11, 1))
+
+    assert slept == [60]
+    assert Contribution.objects.filter(source=channel.source).count() == 1
+
+
+def test_a_verbose_import_does_not_print_the_credentials(channel, web, capsys):
+    """Even at verbosity 2 the import prints neither the token nor the Authorization value."""
+    channel.first_import = channel.last_import = datetime.datetime.utcnow()
+    channel.save()
+    web.responses[("GET", SEARCH)] = as_json(
+        {"isLast": True, "issues": [issue(1, ALICE, "2026-11-02T10:00:00.000+0000")]}
+    )
+    importer = JiraImporter(channel.source)
+    importer.verbosity = 2
+
+    importer.run()
+
+    printed = capsys.readouterr()
+    output = printed.out + printed.err
+    basic = base64.b64encode(f"{EMAIL}:{TOKEN}".encode()).decode()
+    assert "API Call:" in output
+    assert TOKEN not in output
+    assert basic not in output
+
+
+def test_profile_links_quote_the_account_id(channel, web):
+    """An accountId with a colon in it is quoted in the profile link."""
+    web.responses[("GET", SEARCH)] = as_json(
+        {"isLast": True, "issues": [issue(1, BOB, "2026-11-02T10:00:00.000+0000")]}
+    )
+    JiraImporter(channel.source).import_channel(channel, datetime.datetime(2026, 11, 1))
+    contact = Contact.objects.get(source=channel.source, origin_id=BOB["accountId"])
+
+    assert JiraPlugin().get_identity_url(contact) == f"{SITE}/jira/people/712020%3Abob-account"
+
+
 def test_importing_again_updates_rather_than_duplicates(channel, web):
+    """A second import updates the contributions it finds again rather than adding more."""
     web.responses[("GET", SEARCH)] = as_json(
         {"isLast": True, "issues": [issue(1, ALICE, "2026-11-02T10:00:00.000+0000")]}
     )
@@ -363,6 +524,7 @@ def test_an_incremental_import_asks_from_the_last_import(channel, web):
 
 
 def test_a_full_import_reaches_back_to_the_history_limit(channel, web, settings, monkeypatch):
+    """A full import asks for completions back to MAX_IMPORT_HISTORY_DAYS."""
     monkeypatch.setattr("corm.plugins.sleep", lambda seconds: None)
     settings.MAX_IMPORT_HISTORY_DAYS = 3650
     channel.first_import = channel.last_import = datetime.datetime.utcnow()
@@ -382,6 +544,7 @@ def test_a_full_import_reaches_back_to_the_history_limit(channel, web, settings,
 
 
 def test_jira_import_history_days_overrides_the_full_import_window(channel, web, settings):
+    """JIRA_IMPORT_HISTORY_DAYS sets how far back a full Jira import reaches."""
     settings.JIRA_IMPORT_HISTORY_DAYS = 4000
     web.responses[("GET", SEARCH)] = as_json({"isLast": True, "issues": []})
     importer = JiraImporter(channel.source)
@@ -394,6 +557,7 @@ def test_jira_import_history_days_overrides_the_full_import_window(channel, web,
 
 
 def test_a_failed_search_is_recorded_without_the_answer(channel, web):
+    """A failed search marks the channel with the status only, not what Jira answered."""
     channel.first_import = channel.last_import = datetime.datetime.utcnow()
     channel.save()
     web.responses[("GET", SEARCH)] = ("text/html", b"<h1>Internal secret detail</h1>", 500)

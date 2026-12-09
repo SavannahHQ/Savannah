@@ -333,8 +333,9 @@ def web(monkeypatch):
 
     Fill `responses` with `(method, url): (content_type, body)`, the URL without its
     query string; every request sent is appended to `requests`. An answer may carry a
-    third item, the HTTP status (200 otherwise), and may instead be a function of the
-    request that returns such an answer. Any other request raises, and fails the test
+    third item, the HTTP status (200 otherwise), and a fourth, a dict of further
+    response headers, and may instead be a function of the request that returns such
+    an answer. Any other request raises, and fails the test
     even if the code under test catches the error. Everything above the transport
     adapter runs as it would for real.
     """
@@ -351,11 +352,17 @@ def web(monkeypatch):
             ) from None
         if callable(answer):
             answer = answer(request)
-        content_type, body, *status = answer
+        content_type, body, *extra = answer
+        status = extra[0] if extra else 200
+        headers = extra[1] if len(extra) > 1 else {}
         raw = HTTPResponse(
             body=io.BytesIO(body),
-            headers={"Content-Type": content_type, "Content-Length": str(len(body))},
-            status=status[0] if status else 200,
+            headers={
+                "Content-Type": content_type,
+                "Content-Length": str(len(body)),
+                **headers,
+            },
+            status=status,
             preload_content=False,
         )
         return adapter.build_response(request, raw)
