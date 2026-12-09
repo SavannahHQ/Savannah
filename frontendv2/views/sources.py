@@ -8,6 +8,7 @@ from django.db.models.fields.related import RelatedField
 from django.contrib import messages
 from django.http import JsonResponse
 from django import forms
+from django.utils.html import format_html, format_html_join
 
 from corm.models import *
 from corm.connectors import ConnectionManager
@@ -129,6 +130,9 @@ def add_source(request, community_id, connector):
     return plugin_add_view(request)
 
 class Channels(SavannahView):
+    # Messages about added channels name them when there are no more than this.
+    NAMED_IN_MESSAGES = 5
+
     def __init__(self, request, community_id, source_id):
         super().__init__(request, community_id)
         self.source = get_object_or_404(Source, id=source_id, community=self.community)
@@ -188,27 +192,95 @@ class Channels(SavannahView):
             messages.warning(self.request, "Unable to list available channels: %s" % e)
         self.available_channels = sorted(channels, key=lambda c: c['count'], reverse=True)
 
+    def _search_source_channels(self, text):
+        """The provider's channels that match a search, the way the page lists them."""
+        plugin = ConnectionManager.CONNECTOR_PLUGINS[self.source.connector]
+        try:
+            return plugin.search_channels(self.source, text)
+        except Exception as e:
+            messages.warning(self.request, "Unable to list available channels: %s" % e)
+            return []
+
     def track_channel(self, request, origin_id):
+        self.track_selected_channels(request, [origin_id])
+
+    def track_selected_channels(self, request, origin_ids):
         if self.source.connector in ConnectionManager.CONNECTOR_PLUGINS:
-            plugin  = ConnectionManager.CONNECTOR_PLUGINS[self.source.connector]
-            source_channels = self._get_source_channels(request)
-            for channel in source_channels:
-                if channel['id'] == origin_id:
-                    c, created = Channel.objects.get_or_create(origin_id=origin_id, source=self.source, name=channel['name'])
-                    if created:
-                        if channel.get('is_private', False):
-                            messages.warning(self.request, "<h5><b>WARNING!</b></h5><b>%s</b> is a private channel, but imported conversations will be visible to all of your managers in Savannah.<br/><br/>Delete this channel if it may contain sensitive information you don't want other managers to see." % c.name)
-                        else:
-                            messages.success(self.request, "<b>%s</b> has been added to your community tracker, and will appear in the next import" % c.name)
-                        msg = plugin.get_channel_add_warning(c)
-                        if msg is not None:
-                            messages.warning(self.request, msg)
+            self.track_channels(self._get_source_channels(request), origin_ids)
+
+    def track_all_channels(self, request, search=None):
+        if self.source.connector in ConnectionManager.CONNECTOR_PLUGINS:
+            if search:
+                source_channels = self._search_source_channels(search)
+            else:
+                source_channels = self._get_source_channels(request)
+            self.track_channels(source_channels)
+
+    def track_channels(self, source_channels, origin_ids=None):
+        """Track channels from the provider's list, or only those with the given ids.
+
+        Only channels in source_channels are ever added, so an id the provider does not
+        list is ignored. Channels already tracked are skipped.
+        """
+        plugin = ConnectionManager.CONNECTOR_PLUGINS[self.source.connector]
+        wanted = None if origin_ids is None else {str(origin_id) for origin_id in origin_ids}
+        skipped = set(Channel.objects.filter(source=self.source).values_list('origin_id', flat=True))
+
+        added = []
+        private = []
+        warnings = []
+        for channel in source_channels:
+            origin_id = str(channel['id'])
+            if origin_id in skipped or (wanted is not None and origin_id not in wanted):
+                continue
+            skipped.add(origin_id)
+            c, created = Channel.objects.get_or_create(origin_id=origin_id, source=self.source, defaults={'name': channel['name']})
+            if not created:
+                continue
+            added.append(c)
+            if channel.get('is_private', False):
+                private.append(c)
+            msg = plugin.get_channel_add_warning(c)
+            if msg is not None and msg not in warnings:
+                warnings.append(msg)
+
+        self._report_tracked_channels(added, private, warnings)
+        return added
+
+    def _report_tracked_channels(self, added, private, warnings):
+        if not added:
+            messages.info(self.request, "No new channels were added.")
+            return
+
+        if len(added) == 1:
+            messages.success(self.request, format_html("<b>{}</b> has been added to your community tracker, and will appear in the next import", added[0].name))
+        elif len(added) <= self.NAMED_IN_MESSAGES:
+            messages.success(self.request, format_html("{} channels have been added to your community tracker, and will appear in the next import: {}", len(added), self._channel_names(added)))
+        else:
+            messages.success(self.request, format_html("{} channels have been added to your community tracker, and will appear in the next import.", len(added)))
+
+        if len(private) == 1:
+            messages.warning(self.request, format_html("<h5><b>WARNING!</b></h5><b>{}</b> is a private channel, but imported conversations will be visible to all of your managers in Savannah.<br/><br/>Delete this channel if it may contain sensitive information you don't want other managers to see.", private[0].name))
+        elif private:
+            messages.warning(self.request, format_html("<h5><b>WARNING!</b></h5>{} are private channels, but imported conversations will be visible to all of your managers in Savannah.<br/><br/>Delete any of these channels that may contain sensitive information you don't want other managers to see.", self._channel_names(private)))
+
+        for msg in warnings:
+            messages.warning(self.request, msg)
+
+    def _channel_names(self, channels):
+        return format_html_join(", ", "<b>{}</b>", ((c.name,) for c in channels))
 
     @login_required
     def as_view(request, community_id, source_id):
         view = Channels(request, community_id, source_id)
 
         if request.method == 'POST':
+            if 'track_all' in request.POST:
+                view.track_all_channels(request, request.POST.get('search_channels', '').strip())
+                return redirect('channels', community_id=community_id, source_id=source_id)
+            if 'track_selected' in request.POST:
+                view.track_selected_channels(request, request.POST.getlist('track_channel_ids'))
+                return redirect('channels', community_id=community_id, source_id=source_id)
             if 'track_channel_id' in request.POST:
                 channel_origin_id = request.POST.get('track_channel_id')
                 view.track_channel(request, channel_origin_id)

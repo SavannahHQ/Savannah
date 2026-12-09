@@ -112,9 +112,17 @@
                 <div class="card-body p-0 table-responsive">
                 <form class="inline-form" action="{% url 'channels' view.community.id view.source.id %}" method="POST">
                 {% csrf_token %}
+                {% if view.available_channels %}
+                <input type="hidden" name="search_channels" value="{{view.search_channels|default:''}}">
+                <div class="d-flex flex-wrap align-items-center px-3 py-2 border-bottom" role="group" aria-label="Add several channels">
+                  <button class="btn btn-success btn-sm mr-2 my-1" type="submit" name="track_selected" value="1">Add selected</button>
+                  <button class="btn btn-outline-success btn-sm my-1" type="submit" name="track_all" value="1">{% if view.search_channels %}Add all matching &ldquo;{{view.search_channels}}&rdquo;{% else %}Add all{% endif %} ({{view.available_channels|length}})</button>
+                </div>
+                {% endif %}
                 <table class="table">
                 <thead>
                   <tr>
+                    <th scope="col" width="40px">{% if view.available_channels %}<input type="checkbox" id="select_all_channels" aria-label="Select all listed channels">{% endif %}</th>
                     <th scope="col">Name</th>
                     <th scope="col">Topic</th>
                     <th class="text-center" width="100px" scope="col">Action</th>
@@ -123,6 +131,10 @@
                 <tbody>
                 {% for channel in view.available_channels %}
                 <tr>
+                  <td>
+                    <input type="checkbox" class="track_channel_checkbox" id="track_channel_{{forloop.counter}}" name="track_channel_ids" value="{{channel.id}}">
+                    <label class="sr-only" for="track_channel_{{forloop.counter}}">Select {{ channel.name }}</label>
+                  </td>
                   <td class="text-nowrap">
                     {% if channel.is_private %}<i class="fas fa-lock" title="Private"></i> {% endif %}
                     {% if channel.is_archived %}<i class="fas fa-archive" title="Archived"></i> {% endif %}
@@ -147,6 +159,14 @@
 
 {% block page_scripts %}
   <script>
+$('#select_all_channels').on('change', function () {
+    $('.track_channel_checkbox').prop('checked', this.checked);
+});
+$('.track_channel_checkbox').on('change', function () {
+    var boxes = $('.track_channel_checkbox');
+    var checked = boxes.filter(':checked').length;
+    $('#select_all_channels').prop('checked', checked === boxes.length).prop('indeterminate', checked > 0 && checked < boxes.length);
+});
 $('.tag_form_dropdown').on('hide.bs.dropdown', function (e) {
     var tags = e.relatedTarget.parentElement.getElementsByClassName("tag_select");
     var tags_html = "";
