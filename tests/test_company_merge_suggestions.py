@@ -216,6 +216,22 @@ def test_the_same_website_host_is_a_match(acme):
     assert suggestion.reason == "Website match: initech.com"
 
 
+def test_a_website_without_a_scheme_is_a_match(acme):
+    first = company(acme, "Initech", website="initech.com")
+    second = company(acme, "Initrode", website="https://www.initech.com/")
+    third = company(acme, "Hooli", website="www.hooli.com/about")
+    fourth = company(acme, "Hooli XYZ", website="http://hooli.com/about/")
+
+    suggest(acme)
+
+    assert suggested_between(first, second).get().reason == (
+        "Website match: initech.com"
+    )
+    assert suggested_between(third, fourth).get().reason == (
+        "Website match: hooli.com/about"
+    )
+
+
 def test_websites_on_a_shared_host_need_the_same_path(acme):
     first = company(acme, "Initech", website="https://github.com/initech")
     second = company(acme, "Hooli", website="https://github.com/hooli")

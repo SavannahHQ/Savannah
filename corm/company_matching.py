@@ -107,6 +107,7 @@ MIN_KEY_LENGTH = 4
 
 _DOMAIN_LIKE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$")
 _WORD = re.compile(r"[^\W_]+")
+_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://")
 
 
 def _fold(text):
@@ -223,9 +224,14 @@ def normalise_domain(domain):
 
 def website_key(website):
     """(key, host) for a website, or None. The key is the host without "www.",
-    plus the path without a trailing slash; the query and fragment are ignored."""
+    plus the path without a trailing slash; the query and fragment are ignored.
+    A website without a scheme is read as https."""
+    website = _fold(website or "")
+    if website and not _SCHEME.match(website):
+        # "acme.com" or "www.acme.com/about", typed without a scheme.
+        website = "https://" + website.lstrip("/")
     try:
-        parts = urlsplit(_fold(website or ""))
+        parts = urlsplit(website)
         host = parts.hostname
     except ValueError:
         return None
