@@ -115,7 +115,7 @@ def jira_get(server, email, token, api_path, params=None, retries=None, timeout=
     if verbose or settings.DEBUG:
         print("API Call: %s" % url)
 
-    @sensitive_variables('token')
+    @sensitive_variables('token', 'auth', 'kwargs')
     def get():
         try:
             return requests.get(
