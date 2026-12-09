@@ -11,11 +11,11 @@ import json
 from urllib.parse import quote
 
 import pytest
+from conftest import PASSWORD
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from conftest import PASSWORD
 from corm.bots import is_bot_login, looks_like_bot
 from corm.models import Channel, Community, Contact, Member, MemberMergeRecord, Source
 from corm.plugins import PluginImporter
@@ -30,7 +30,8 @@ from corm.plugins.slack import SlackImporter
 
 pytestmark = pytest.mark.django_db
 
-NOW = datetime.datetime.utcnow().replace(microsecond=0)
+# Naive UTC, as the importers and the models store it (USE_TZ is off).
+NOW = datetime.datetime.utcnow().replace(microsecond=0)  # noqa: DTZ003
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 GITHUB_API = "https://api.github.com"
 
@@ -143,7 +144,7 @@ def test_github_and_gitlab_user_objects(user, is_bot):
 def github(acme, web, monkeypatch):
     """A GitHub repository with one pull request, which people and bots comment on."""
     monkeypatch.setattr("corm.plugins.sleep", lambda seconds: None)
-    source, channel = add_source(acme.community, "corm.plugins.github", "acme")
+    _, channel = add_source(acme.community, "corm.plugins.github", "acme")
     channel.origin_id = "https://github.com/acme/widgets"
     channel.save()
     issue = {
@@ -179,7 +180,7 @@ def github(acme, web, monkeypatch):
     web.responses[("GET", f"{GITHUB_API}/repos/acme/widgets/pulls/7/reviews")] = (
         as_json([])
     )
-    for user in [issue["user"]] + commenters:
+    for user in [issue["user"], *commenters]:
         web.responses[("GET", f"{GITHUB_API}/users/{quote(user['login'])}")] = as_json(
             {"login": user["login"], "name": None, "email": None, "avatar_url": None}
         )

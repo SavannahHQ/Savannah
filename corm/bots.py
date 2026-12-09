@@ -37,7 +37,8 @@ _APP_SUFFIX = "[bot]"
 # The users GitLab creates for project and group access tokens, such as
 # project_42_bot, project_42_bot2 or project_42_bot_0123456789abcdef. GitHub does
 # not allow underscores in account names, so no GitHub user matches either.
-GITLAB_TOKEN_BOT_PATTERN = r"^(project|group)_\d+_bot\d*(_[0-9a-f]+)?$"
+# Bandit reads "token" in the name as a password; this is a pattern for account names.
+GITLAB_TOKEN_BOT_PATTERN = r"^(project|group)_\d+_bot\d*(_[0-9a-f]+)?$"  # nosec B105
 _GITLAB_TOKEN_BOT = re.compile(GITLAB_TOKEN_BOT_PATTERN)
 
 # The services whose account names are checked with is_bot_login. Elsewhere a name

@@ -32,10 +32,10 @@ class Command(BaseCommand):
             communities = Community.objects.filter(status=Community.ACTIVE)
 
         total = 0
+        verb = "Would mark" if dry_run else "Marking"
         for community in communities:
             candidates = self.candidates(community)
             for member_id, name in candidates:
-                verb = "Would mark" if dry_run else "Marking"
                 self.stdout.write(
                     f"{verb} {name} (member {member_id}) in {community.name} as a bot"
                 )
