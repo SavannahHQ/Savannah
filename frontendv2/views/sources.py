@@ -316,7 +316,7 @@ class Channels(SavannahView):
         if ids is None:
             channels = Channel.objects.filter(source=self.source)
         else:
-            ids = [int(channel_id) for channel_id in ids if str(channel_id).isdigit() and len(str(channel_id)) <= 18]
+            ids = [int(channel_id) for channel_id in ids if channel_id.isascii() and channel_id.isdecimal() and len(channel_id) <= 18]
             channels = Channel.objects.filter(source=self.source, id__in=ids)
         channels = list(channels.order_by('name', 'id')[:self.MAX_CHANNELS_PER_REMOVE + 1])
         return channels[:self.MAX_CHANNELS_PER_REMOVE], len(channels) > self.MAX_CHANNELS_PER_REMOVE
@@ -330,6 +330,7 @@ class Channels(SavannahView):
         conversation_count = Conversation.objects.filter(channel__in=channels).count()
         contribution_count = Contribution.objects.filter(channel__in=channels).count()
         event_count = Event.objects.filter(channel__in=channels).count()
+        activity_count = Activity.objects.filter(channel__in=channels).count()
         context = self.context
         context.update({
             'remove_channels': channels,
@@ -337,11 +338,12 @@ class Channels(SavannahView):
             'remove_more': more,
             'remove_cap': self.MAX_CHANNELS_PER_REMOVE,
             'remove_dependencies': [
-                (count, pluralize(count, name))
-                for count, name in (
-                    (conversation_count, "conversation"),
-                    (contribution_count, "contribution"),
-                    (event_count, "event"),
+                (count, pluralize(count, name, plural))
+                for count, name, plural in (
+                    (conversation_count, "conversation", "conversations"),
+                    (contribution_count, "contribution", "contributions"),
+                    (event_count, "event", "events"),
+                    (activity_count, "activity", "activities"),
                 )
                 if count
             ],

@@ -477,7 +477,7 @@ class TestRemoveSelected:
     def test_ignores_unknown_ids(self, owner_client, forum, source, channels_url):
         """Ids that are not tracked channels of this source are ignored."""
         news, dev = track(source, "News", "Dev")
-        data = {"remove_confirm": "yes", "channel_ids": [str(news.pk), "999999", "9" * 30, "not-a-number", ""]}
+        data = {"remove_confirm": "yes", "channel_ids": [str(news.pk), "999999", "9" * 30, "not-a-number", "", "²"]}
 
         response = owner_client.post(channels_url, data)
 
