@@ -251,7 +251,8 @@ def normalise_domain(domain):
 def website_key(website):
     """(key, host) for a website, or None. The key is the host without "www.",
     plus the path without a trailing slash; the query and fragment are ignored.
-    A website without a scheme is read as https."""
+    A website without a scheme is read as https, and anything that isn't an
+    http or https address with a domain name, such as "N/A", gives None."""
     website = _fold(website or "")
     if website and not _SCHEME.match(website):
         # "acme.com" or "www.acme.com/about", typed without a scheme.
@@ -259,12 +260,13 @@ def website_key(website):
     try:
         parts = urlsplit(website)
         host = parts.hostname
+        has_user = parts.username is not None
     except ValueError:
         return None
-    if not host:
+    if parts.scheme not in ("http", "https") or has_user or not host:
         return None
     host = _strip_www(host.strip("."))
-    if not host or host in _public_domains():
+    if not _DOMAIN_LIKE.match(host) or host in _public_domains():
         return None
     path = parts.path.rstrip("/")
     platform = _shared_platform(host)

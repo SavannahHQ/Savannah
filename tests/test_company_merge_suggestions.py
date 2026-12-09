@@ -232,6 +232,27 @@ def test_a_website_without_a_scheme_is_a_match(acme):
     )
 
 
+@pytest.mark.parametrize(
+    "website",
+    [
+        "N/A",
+        "none",
+        "-",
+        "TBD",
+        "javascript:void(0)",
+        "mailto:info@initech.com",
+        "ftp://initech.com",
+    ],
+)
+def test_a_website_that_is_not_a_web_address_is_not_a_match(acme, website):
+    first = company(acme, "Initech", website=website)
+    second = company(acme, "Hooli", website=website)
+
+    suggest(acme)
+
+    assert not suggested_between(first, second).exists()
+
+
 def test_websites_on_a_shared_host_need_the_same_path(acme):
     first = company(acme, "Initech", website="https://github.com/initech")
     second = company(acme, "Hooli", website="https://github.com/hooli")
