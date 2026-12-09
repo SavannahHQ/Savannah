@@ -24,7 +24,7 @@ from frontendv2.views.contributions import Contributions, Contributors
 from frontendv2.views.connections import Connections
 from frontendv2.views.sources import Sources, Channels, tag_channel, add_source, ImportUpload, ImportMap, ImportList, ImportInfo, ImportCancel
 from frontendv2.views.tags import Tags, AddTag, EditTag
-from frontendv2.views.suggestions import TagSuggestions, MemberMergeSuggestions, ContributionSuggestions, CompanyCreationSuggestions, TaskSuggestions
+from frontendv2.views.suggestions import TagSuggestions, MemberMergeSuggestions, ContributionSuggestions, CompanyCreationSuggestions, CompanyMergeSuggestions, TaskSuggestions
 from frontendv2.views.community import CommunitySettings, EditCommunity, Managers, ManagerPreferences, ManagerPasswordChange, ManagerDelete, InviteManager, AcceptManager, resend_invitation, revoke_invitation, Gifts, GiftTypeManager, PublicDashboards, WebhookEdit
 from frontendv2.views.projects import Projects, ProjectsGraph, ProjectAdd, ProjectOverview, ProjectEdit, ProjectThresholdEdit, ProjectTaskEdit, ProjectTaskAdd, ProjectDelete
 from frontendv2.views.reports import Reports, view_report, publish_report, view_public_report
@@ -101,6 +101,7 @@ urlpatterns = [
     path('suggest/<int:community_id>/merge', MemberMergeSuggestions.as_view, name='member_merge_suggestions'),
     path('suggest/<int:community_id>/contributions', ContributionSuggestions.as_view, name='conversation_as_contribution_suggestions'),
     path('suggest/<int:community_id>/companies', CompanyCreationSuggestions.as_view, name='company_suggestions'),
+    path('suggest/<int:community_id>/company-merges', CompanyMergeSuggestions.as_view, name='company_merge_suggestions'),
     path('suggest/<int:community_id>/tags', TagSuggestions.as_view, name='tag_suggestions'),
     path('suggest/<int:community_id>/tasks', TaskSuggestions.as_view, name='task_suggestions'),
 

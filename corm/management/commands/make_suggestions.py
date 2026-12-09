@@ -14,6 +14,8 @@ from sklearn.feature_extraction import text
 from django.db.models import Count, Q
 from django.shortcuts import reverse
 from corm.models import Activity, Community, Member, Conversation, Tag, Contact, Source, ContributionType, Project, MemberLevel
+from corm.models import Company, SuggestCompanyMerge
+from corm.company_matching import find_company_merges
 from corm.models import SuggestTag, SuggestMemberMerge, SuggestMemberTag, SuggestConversationTag, SuggestConversationAsContribution, SuggestTask
 from corm.models import pluralize
 from notifications.signals import notify
@@ -70,6 +72,8 @@ class Command(BaseCommand):
         for community in communities:
             if community.suggest_merge:
                 self.make_merge_suggestions(community)
+            if community.suggest_company:
+                self.make_company_merge_suggestions(community)
             if community.suggest_contribution:
                 self.make_conversation_helped_suggestions(community)
                 self.make_conversation_feedback_suggestions(community)
@@ -163,6 +167,37 @@ class Command(BaseCommand):
                 level='info',
                 icon_name="fas fa-people-arrows",
                 link=reverse('member_merge_suggestions', kwargs={'community_id':community.id})
+            )
+
+    def make_company_merge_suggestions(self, community):
+        """Suggest merging companies that look like the same organisation.
+
+        The rules are in corm.company_matching. A pair that has been suggested
+        before, in either direction and whatever happened to it, is not suggested again.
+        """
+        companies = Company.objects.filter(community=community).annotate(
+            member_count=Count('member', distinct=True),
+            domain_count=Count('domains', distinct=True),
+        ).prefetch_related('domains').order_by('id')
+        existing_pairs = SuggestCompanyMerge.objects.filter(community=community).values_list('source_company_id', 'destination_company_id')
+
+        merge_count = 0
+        for source_company, destination_company, reason in find_company_merges(companies, existing_pairs):
+            if self.verbosity >= 3:
+                print("[%s] %s -> [%s] %s (%s)" % (source_company.id, source_company, destination_company.id, destination_company, reason))
+            SuggestCompanyMerge.objects.create(community=community, source_company=source_company, destination_company=destination_company, reason=reason)
+            merge_count += 1
+
+        # Notify managers of new suggestions
+        print("Suggested %s company merges" % merge_count)
+        if merge_count > 0:
+            recipients = community.managers or community.owner
+            notify.send(community,
+                recipient=recipients,
+                verb="has %s new company merge %s" % (merge_count, pluralize(merge_count, "suggestion")),
+                level='info',
+                icon_name="fas fa-building",
+                link=reverse('company_merge_suggestions', kwargs={'community_id':community.id})
             )
 
     def make_conversation_feedback_suggestions(self, community):

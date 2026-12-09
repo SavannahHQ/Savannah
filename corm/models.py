@@ -1,7 +1,7 @@
 import datetime, pytz
 import uuid
 from django.apps import apps
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F, Q, Count, Max, QuerySet
 from django.contrib.auth.models import User, Group
 from django.contrib import messages
@@ -1659,6 +1659,16 @@ class SuggestCompanyCreation(Suggestion):
                 member.company = new_company
                 member.save()
         self.delete()
+        return False
+
+class SuggestCompanyMerge(Suggestion):
+    source_company = models.ForeignKey(Company, related_name='merge_to_suggestions', on_delete=models.CASCADE)
+    destination_company = models.ForeignKey(Company, related_name='merge_with_suggestions', on_delete=models.CASCADE)
+
+    def accept_action(self, user):
+        # Merging deletes the source company, and this suggestion with it.
+        with transaction.atomic():
+            self.destination_company.merge_with(self.source_company)
         return False
 
 def pluralize(count, singular, plural=None):

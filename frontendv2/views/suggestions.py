@@ -2,6 +2,7 @@ import operator
 from functools import reduce
 import datetime
 from django.shortcuts import render, get_object_or_404, redirect
+from django.http import Http404
 from django.contrib.auth.decorators import login_required
 from django.db.models import F, Q, Count, Max
 from django.contrib import messages
@@ -125,6 +126,58 @@ class CompanyCreationSuggestions(SavannahView):
 
             return redirect('company_suggestions', community_id=community_id)
         return render(request, 'savannahv2/company_suggestions.html', view.context)
+
+class CompanyMergeSuggestions(SavannahView):
+    def __init__(self, request, community_id):
+        super().__init__(request, community_id)
+        self.active_tab = "companies"
+
+    @property
+    def all_suggestions(self):
+        suggestions = SuggestCompanyMerge.objects.filter(community=self.community, status__isnull=True)
+        suggestions = suggestions.select_related('source_company', 'destination_company')
+        suggestions = suggestions.prefetch_related('source_company__domains', 'destination_company__domains')
+        suggestions = suggestions.annotate(
+            source_member_count=Count('source_company__member', distinct=True),
+            destination_member_count=Count('destination_company__member', distinct=True),
+        )
+        return suggestions.order_by("-created_at")
+
+    def pending_suggestion(self, suggestion_id):
+        """A pending suggestion of this community, or 404."""
+        try:
+            suggestion_id = int(suggestion_id)
+        except (TypeError, ValueError):
+            raise Http404("No such suggestion")
+        return get_object_or_404(SuggestCompanyMerge, id=suggestion_id, community=self.community, status__isnull=True)
+
+    @login_required
+    def as_view(request, community_id):
+        view = CompanyMergeSuggestions(request, community_id)
+
+        if request.method == 'POST':
+            if 'reject' in request.POST:
+                suggestion = view.pending_suggestion(request.POST.get('reject'))
+                suggestion.reject(request.user)
+                messages.info(request, "Suggestion rejected, you won't see it again")
+            elif 'accept' in request.POST:
+                # Check every selected suggestion before merging anything.
+                selected = [view.pending_suggestion(suggestion_id).id for suggestion_id in request.POST.getlist('selected')]
+                success_count = 0
+                for suggestion_id in selected:
+                    # An earlier merge in this batch may have removed this suggestion with its company.
+                    suggestion = SuggestCompanyMerge.objects.filter(id=suggestion_id, community=view.community, status__isnull=True).select_related('source_company', 'destination_company').first()
+                    if suggestion is None:
+                        continue
+                    suggestion.accept(request.user)
+                    success_count += 1
+                if len(selected) > 0:
+                    messages.success(request, "<b>%s</b> %s been merged" % (success_count, pluralize(success_count, "Company has", "Companies have")))
+                else:
+                    messages.warning(request, "You haven't selected any merge suggestions")
+
+            return redirect('company_merge_suggestions', community_id=community_id)
+        return render(request, 'savannahv2/company_merge_suggestions.html', view.context)
 
 class TagSuggestions(SavannahView):
     def __init__(self, request, community_id):

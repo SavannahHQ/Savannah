@@ -280,6 +280,9 @@ class Companies(SavannahFilterView):
     def suggestion_count(self):
         return SuggestCompanyCreation.objects.filter(community=self.community, status__isnull=True).count()
 
+    def merge_suggestion_count(self):
+        return SuggestCompanyMerge.objects.filter(community=self.community, status__isnull=True).count()
+
     def get_companies(self):
         companies = Company.objects.filter(community=self.community)
         convo_filter = Q(member__speaker_in__timestamp__lte=self.rangeend, member__speaker_in__timestamp__gte=self.rangestart)

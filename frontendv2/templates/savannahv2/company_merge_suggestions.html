@@ -1,0 +1,81 @@
+{% extends "savannahv2/base.html"%}
+{% load static %}
+
+{% block page_title %} | {{view.community.name}} Company Merge Suggestions{% endblock %}
+
+{% block page_content %}
+          <!-- Page Heading -->
+          <div class="d-sm-flex align-items-center justify-content-between mb-4">
+            <h1 class="h3 mb-0 text-gray-800">Company Merge Suggestions</h1>
+          </div>
+
+         <!-- Content Row -->
+          <div class="row">
+
+            <!-- Content Column -->
+            <div class="col-lg-12 mb-4">
+
+              <div class="card shadow mb-4">
+                <form class="inline-form" action="{% url 'company_merge_suggestions' view.community.id %}" method="POST">
+                {% csrf_token %}
+                <div class="card-header d-sm-flex align-items-center justify-content-between py-3">
+                  <h6 class="m-0 font-weight-bold text-primary">Suggestions</h6>
+                  <button class="btn btn-success" type="submit" name="accept" value="1">Accept selected</button>
+                </div>
+                <div class="card-body p-0 table-responsive">
+                <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col"><input class="action-toggle" type="checkbox" name="select_all" value="1" onChange="toggle_all()" aria-label="Select all"/></th>
+                    <th scope="col">Reason</th>
+                    <th scope="col" class="text-right">From Company</th>
+                    <th scope="col"></th>
+                    <th scope="col">Into Company</th>
+                    <th scope="col">Date</th>
+                    <th scope="col"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                {% for suggestion in view.all_suggestions %}
+                <tr>
+                  <td><input class="action-select" type="checkbox" name="selected" value="{{suggestion.id}}" aria-label="Merge {{suggestion.source_company.name}} into {{suggestion.destination_company.name}}"/></td>
+                  <td>{{suggestion.reason}}</td>
+                  <td class="text-right">
+                    <a href="{% url 'company_profile' suggestion.source_company.id %}">{{suggestion.source_company.name}}</a><br/>
+                    <small class="text-muted">{{suggestion.source_member_count}} member{{suggestion.source_member_count|pluralize}}{% for domain in suggestion.source_company.domains.all %}{% if forloop.first %} &middot; {% else %}, {% endif %}{{domain.domain}}{% endfor %}</small>
+                  </td>
+                  <td class="text-center"><i class="fas fa-arrow-right"> </i></td>
+                  <td class="text-left">
+                    <a href="{% url 'company_profile' suggestion.destination_company.id %}">{{suggestion.destination_company.name}}</a><br/>
+                    <small class="text-muted">{{suggestion.destination_member_count}} member{{suggestion.destination_member_count|pluralize}}{% for domain in suggestion.destination_company.domains.all %}{% if forloop.first %} &middot; {% else %}, {% endif %}{{domain.domain}}{% endfor %}</small>
+                  </td>
+                  <td>{{suggestion.created_at}}</td>
+                  <td><button class="btn btn-danger" type="submit" name="reject" value="{{suggestion.id}}">Reject</button></td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="7">There are no company merge suggestions right now.</td></tr>
+                {% endfor %}
+                </tbody>
+                </table>
+                </div>
+                </form>
+              </div>
+
+            </div>
+
+          </div>
+        </div>
+        <!-- /.container-fluid -->
+{% endblock %}
+
+{% block page_scripts %}
+<script>
+function toggle_all() {
+    var toggle = document.getElementsByClassName('action-toggle');
+    var checkboxes = document.getElementsByClassName('action-select');
+    for (var i = 0; i < checkboxes.length; i++){
+        checkboxes[i].checked = toggle[0].checked;
+    }
+}
+</script>
+{% endblock %}

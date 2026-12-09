@@ -1,0 +1,479 @@
+import datetime
+
+import pytest
+
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.core.management import call_command
+from django.test import Client
+from django.urls import reverse
+from notifications.models import Notification
+
+from corm.company_matching import domain_stem, name_keys, normalise_name
+from corm.models import Company, CompanyDomains, Member, Suggestion, SuggestCompanyMerge
+
+pytestmark = pytest.mark.django_db
+
+
+def company(tenant, name, *domains, website=None, members=0):
+    created = Company.objects.create(community=tenant.community, name=name, website=website)
+    for domain in domains:
+        CompanyDomains.objects.create(company=created, domain=domain)
+    now = datetime.datetime.utcnow()
+    for number in range(members):
+        Member.objects.create(
+            community=tenant.community,
+            name=f"{name} person {number}",
+            company=created,
+            first_seen=now,
+            last_seen=now,
+        )
+    return created
+
+
+def suggest(tenant):
+    call_command("make_suggestions", community_id=tenant.community.id)
+    return SuggestCompanyMerge.objects.filter(community=tenant.community)
+
+
+def pairs(suggestions):
+    return {
+        frozenset((s.source_company.name, s.destination_company.name)) for s in suggestions
+    }
+
+
+def suggested_between(first, second):
+    return SuggestCompanyMerge.objects.filter(
+        source_company__in=(first, second), destination_company__in=(first, second)
+    )
+
+
+@pytest.mark.parametrize(
+    "name, key",
+    [
+        ("Acquia", "acquia"),
+        ("acquia", "acquia"),
+        ("Société Générale", "societegenerale"),
+        ("ACME, Inc.", "acme"),
+        ("Acme GmbH", "acme"),
+        ("Acme S.A.", "acme"),
+        ("www.Acquia.com", "acquia"),
+        ("example.co.uk", "example"),
+        ("Drop-Solid", "dropsolid"),
+        ("IBM", None),
+        ("AB Ltd", None),
+        ("Inc", None),
+        ("", None),
+    ],
+)
+def test_names_are_normalised(name, key):
+    assert normalise_name(name) == key
+
+
+def test_generic_words_are_trimmed_only_while_two_words_remain():
+    assert name_keys("Aivie Marketing Automation") == {
+        "aiviemarketingautomation",
+        "aiviemarketing",
+    }
+    assert name_keys("Acme Marketing") == {"acmemarketing"}
+    assert name_keys("Acme Labs") == {"acmelabs"}
+
+
+@pytest.mark.parametrize(
+    "host, stem",
+    [
+        ("acquia.com", "acquia"),
+        ("www.acquia.com", "acquia"),
+        ("example.co.uk", "example"),
+        ("acme.github.io", None),
+        ("ibm.com", None),
+    ],
+)
+def test_domain_stems(host, stem):
+    assert domain_stem(host) == stem
+
+
+def test_the_duplicates_seen_in_real_data_are_suggested(acme):
+    company(acme, "acquia")
+    company(acme, "Acquia")
+    company(acme, "dropsolid")
+    company(acme, "Dropsolid")
+    company(acme, "linkness")
+    company(acme, "Linkness")
+    company(acme, "mautic")
+    company(acme, "Mautic")
+    company(acme, "Mautic")
+    company(acme, "Webmecanik")
+    company(acme, "Webmecanik")
+    company(acme, "Aivie Marketing Automation", "aivie.ch")
+    company(acme, "aiviemarketing")
+
+    suggestions = suggest(acme)
+
+    assert pairs(suggestions) == {
+        frozenset(("acquia", "Acquia")),
+        frozenset(("dropsolid", "Dropsolid")),
+        frozenset(("linkness", "Linkness")),
+        frozenset(("mautic", "Mautic")),
+        frozenset(("Webmecanik",)),
+        frozenset(("Aivie Marketing Automation", "aiviemarketing")),
+    }
+    # The three Mautics are folded into one company, not suggested in a chain.
+    mautics = suggestions.filter(source_company__name="Mautic")
+    assert mautics.count() == 2
+    assert len({s.destination_company_id for s in mautics}) == 1
+    aivie = suggestions.get(destination_company__name="Aivie Marketing Automation")
+    assert aivie.reason == "Name match: aiviemarketing"
+
+
+def test_a_shared_domain_is_a_match_whatever_its_case(acme):
+    first = company(acme, "Initech", "Initech.com")
+    second = company(acme, "Initrode Holdings", "initech.com")
+
+    suggest(acme)
+    suggestion = suggested_between(first, second).get()
+
+    assert suggestion.reason == "Domain match: initech.com"
+
+
+def test_a_public_email_domain_is_never_a_shared_domain(acme):
+    assert "gmail.com" in settings.PUBLIC_EMAIL_DOMAINS
+    first = company(acme, "Initech", "gmail.com")
+    second = company(acme, "Hooli", "GMail.com", website="https://gmail.com")
+    third = company(acme, "Gmail")
+
+    suggest(acme)
+
+    assert not suggested_between(first, second).exists()
+    assert not suggested_between(second, third).exists()
+
+
+def test_the_same_website_host_is_a_match(acme):
+    first = company(acme, "Initech", website="https://www.initech.com/")
+    second = company(acme, "Initrode Holdings", website="http://initech.com")
+
+    suggest(acme)
+    suggestion = suggested_between(first, second).get()
+
+    assert suggestion.reason == "Website match: initech.com"
+
+
+def test_websites_on_a_shared_host_need_the_same_path(acme):
+    first = company(acme, "Initech", website="https://github.com/initech")
+    second = company(acme, "Hooli", website="https://github.com/hooli")
+    third = company(acme, "Initech Open Source", website="https://github.com/initech/")
+
+    suggest(acme)
+
+    assert not suggested_between(first, second).exists()
+    assert suggested_between(first, third).get().reason == "Website match: github.com/initech"
+
+
+def test_a_name_that_is_another_company_s_domain_stem_is_a_match(acme):
+    named = company(acme, "Hooli")
+    owner = company(acme, "Hooli XYZ", "hooli.com")
+
+    suggest(acme)
+    suggestion = suggested_between(named, owner).get()
+
+    assert suggestion.reason == "Name match: Hooli (hooli.com)"
+
+
+def test_a_name_is_not_matched_to_part_of_a_domain_stem(acme):
+    stem_owner = company(acme, "Aivie", "aivie.ch")
+    longer = company(acme, "aiviemarketing")
+
+    suggest(acme)
+
+    assert not suggested_between(stem_owner, longer).exists()
+
+
+def test_a_hosted_website_gives_no_stem(acme):
+    github = company(acme, "Github")
+    hosted = company(acme, "Initech", website="https://initech.github.io")
+
+    suggest(acme)
+
+    assert not suggested_between(github, hosted).exists()
+
+
+def test_one_name_containing_another_is_not_a_match(acme):
+    # The acme fixture already has "Acme Ltd".
+    labs = company(acme, "Acme Labs")
+    marketing = company(acme, "Acme Marketing")
+
+    suggest(acme)
+
+    assert not SuggestCompanyMerge.objects.filter(source_company=labs).exists()
+    assert not SuggestCompanyMerge.objects.filter(destination_company=labs).exists()
+    assert not SuggestCompanyMerge.objects.filter(source_company=marketing).exists()
+    assert not SuggestCompanyMerge.objects.filter(destination_company=marketing).exists()
+
+
+def test_short_names_are_never_matched(acme):
+    first = company(acme, "Bit Ltd")
+    second = company(acme, "Bit GmbH")
+    third = company(acme, "BT")
+    fourth = company(acme, "B.T.")
+
+    suggest(acme)
+
+    assert not suggested_between(first, second).exists()
+    assert not suggested_between(third, fourth).exists()
+
+
+def test_different_names_are_not_matched(acme):
+    company(acme, "Apex")
+    company(acme, "Apix")
+    company(acme, "Vertex Systems")
+    company(acme, "Vortex Systems")
+
+    assert not suggest(acme).exists()
+
+
+def test_companies_in_other_communities_are_never_matched(acme, globex):
+    # Both fixtures have a company on https://example.com, and the same names.
+    mine = company(acme, "Initech")
+    theirs = company(globex, "Initech")
+
+    suggest(acme)
+    suggest(globex)
+
+    assert not suggested_between(mine, theirs).exists()
+    assert not SuggestCompanyMerge.objects.filter(source_company=acme.company).exists()
+
+
+def test_the_company_with_more_members_is_kept(acme):
+    older = company(acme, "Initech", "initech.com", "initech.org", members=1)
+    newer = company(acme, "initech", members=2)
+
+    suggest(acme)
+    suggestion = suggested_between(older, newer).get()
+
+    assert suggestion.destination_company == newer
+    assert suggestion.source_company == older
+
+
+def test_with_as_many_members_the_company_with_more_domains_is_kept(acme):
+    older = company(acme, "Initech", members=1)
+    newer = company(acme, "initech", "initech.com", members=1)
+
+    suggest(acme)
+    suggestion = suggested_between(older, newer).get()
+
+    assert suggestion.destination_company == newer
+
+
+def test_with_nothing_else_between_them_the_older_company_is_kept(acme):
+    older = company(acme, "initech", "initech.com")
+    newer = company(acme, "Initech", "initech.org")
+
+    suggest(acme)
+    suggestion = suggested_between(older, newer).get()
+
+    assert suggestion.destination_company == older
+
+
+def test_a_rejected_pair_is_not_suggested_again(acme):
+    first = company(acme, "Initech", members=2)
+    second = company(acme, "initech")
+    suggest(acme)
+    suggestion = suggested_between(first, second).get()
+    suggestion.reject(acme.owner)
+
+    suggest(acme)
+
+    assert suggested_between(first, second).get().status == Suggestion.REJECTED
+
+
+def test_a_pair_is_not_suggested_again_in_the_other_direction(acme):
+    first = company(acme, "Initech", members=2)
+    second = company(acme, "initech")
+    SuggestCompanyMerge.objects.create(
+        community=acme.community,
+        source_company=first,
+        destination_company=second,
+        status=Suggestion.REJECTED,
+    )
+
+    suggest(acme)
+
+    assert suggested_between(first, second).count() == 1
+
+
+def test_a_pending_pair_is_not_suggested_twice(acme):
+    first = company(acme, "Initech")
+    second = company(acme, "initech")
+
+    suggest(acme)
+    suggest(acme)
+
+    assert suggested_between(first, second).count() == 1
+
+
+def test_managers_are_told_about_new_suggestions(acme):
+    company(acme, "Initech")
+    company(acme, "initech")
+
+    suggest(acme)
+
+    notification = Notification.objects.get(
+        recipient=acme.owner, verb="has 1 new company merge suggestion"
+    )
+    assert notification.data["link"] == reverse(
+        "company_merge_suggestions", kwargs={"community_id": acme.community.id}
+    )
+
+
+def test_accepting_moves_members_and_domains_into_the_kept_company(acme):
+    kept = company(acme, "Initech", "initech.com", members=2)
+    merged = company(acme, "initech", "initech.org", members=1)
+    suggest(acme)
+    suggestion = suggested_between(kept, merged).get()
+
+    suggestion.accept(acme.owner)
+
+    assert not Company.objects.filter(id=merged.id).exists()
+    assert not SuggestCompanyMerge.objects.filter(id=suggestion.id).exists()
+    assert kept.member_set.count() == 3
+    assert set(kept.domains.values_list("domain", flat=True)) == {
+        "initech.com",
+        "initech.org",
+    }
+
+
+@pytest.fixture
+def pending(acme):
+    kept = company(acme, "Initech", "initech.com", members=2)
+    merged = company(acme, "initech", "initech.org", members=1)
+    suggest(acme)
+    return suggested_between(kept, merged).get()
+
+
+def page(tenant):
+    return reverse("company_merge_suggestions", kwargs={"community_id": tenant.community.id})
+
+
+def unchanged(suggestion):
+    suggestion.refresh_from_db()
+    return (
+        suggestion.status is None
+        and Company.objects.filter(id=suggestion.source_company_id).exists()
+    )
+
+
+def test_managers_see_both_sides_of_each_suggestion(acme, pending, client):
+    manager = User.objects.create_user("mia", "mia@example.com", "pw")
+    manager.groups.add(acme.community.managers)
+    client.force_login(manager)
+
+    response = client.get(page(acme))
+
+    assert response.status_code == 200
+    content = response.content.decode()
+    for side, members, domain in (
+        (pending.source_company, "1 member", "initech.org"),
+        (pending.destination_company, "2 members", "initech.com"),
+    ):
+        assert reverse("company_profile", kwargs={"company_id": side.id}) in content
+        assert members in content
+        assert domain in content
+    assert pending.reason in content
+
+
+def test_a_get_never_changes_anything(acme, pending, owner_client):
+    response = owner_client.get(
+        page(acme), {"accept": "1", "selected": pending.id, "reject": pending.id}
+    )
+
+    assert response.status_code == 200
+    assert unchanged(pending)
+
+
+def test_signed_out_visitors_are_sent_to_sign_in(acme, pending, client):
+    response = client.post(page(acme), {"reject": pending.id})
+
+    assert response.status_code == 302
+    assert reverse("login") in response["Location"]
+    assert unchanged(pending)
+
+
+def test_managers_of_another_community_cannot_see_or_act_on_suggestions(
+    acme, globex, pending, globex_client
+):
+    assert globex_client.get(page(acme)).status_code == 404
+    assert globex_client.post(page(acme), {"reject": pending.id}).status_code == 404
+    assert (
+        globex_client.post(page(acme), {"accept": "1", "selected": pending.id}).status_code
+        == 404
+    )
+    # Nor through their own community's page.
+    assert globex_client.post(page(globex), {"reject": pending.id}).status_code == 404
+    assert (
+        globex_client.post(page(globex), {"accept": "1", "selected": pending.id}).status_code
+        == 404
+    )
+    assert unchanged(pending)
+
+
+def test_a_post_without_a_csrf_token_is_refused(acme, pending):
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(acme.owner)
+
+    response = client.post(page(acme), {"accept": "1", "selected": pending.id})
+
+    assert response.status_code == 403
+    assert unchanged(pending)
+
+
+def test_rejecting_a_suggestion(acme, pending, owner_client):
+    response = owner_client.post(page(acme), {"reject": pending.id}, follow=True)
+
+    pending.refresh_from_db()
+    assert pending.status == Suggestion.REJECTED
+    assert pending.actioned_by == acme.owner
+    assert "you won&#x27;t see it again" in response.content.decode() or (
+        "you won't see it again" in response.content.decode()
+    )
+
+
+def test_accepting_selected_suggestions(acme, pending, owner_client):
+    kept = pending.destination_company
+    response = owner_client.post(
+        page(acme), {"accept": "1", "selected": [pending.id]}, follow=True
+    )
+
+    assert not Company.objects.filter(id=pending.source_company_id).exists()
+    assert kept.member_set.count() == 3
+    assert "<b>1</b> Company has been merged" in response.content.decode()
+
+
+def test_accepting_nothing_says_so(acme, pending, owner_client):
+    response = owner_client.post(page(acme), {"accept": "1"}, follow=True)
+
+    assert "You haven&#x27;t selected" in response.content.decode() or (
+        "You haven't selected" in response.content.decode()
+    )
+    assert unchanged(pending)
+
+
+def test_the_companies_page_counts_merge_suggestions(acme, owner_client):
+    companies = reverse("companies", kwargs={"community_id": acme.community.id})
+    assert page(acme) not in owner_client.get(companies).content.decode()
+
+    company(acme, "Initech")
+    company(acme, "initech")
+    suggest(acme)
+
+    content = owner_client.get(companies).content.decode()
+    assert "You have <b>1</b>" in content
+    assert f'<a href="{page(acme)}">company merge suggestion</a>' in content
+
+
+def test_nothing_is_suggested_with_company_suggestions_turned_off(acme):
+    acme.community.suggest_company = False
+    acme.community.save()
+    company(acme, "Initech")
+    company(acme, "initech")
+
+    assert not suggest(acme).exists()
