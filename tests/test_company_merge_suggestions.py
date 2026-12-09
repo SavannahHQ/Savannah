@@ -894,6 +894,34 @@ def test_rejecting_a_malformed_id_is_not_found(acme, pending, owner_client):
     assert unchanged(pending)
 
 
+def test_accepting_an_id_with_no_suggestion_says_it_was_dealt_with(
+    acme, pending, owner_client
+):
+    missing = SuggestCompanyMerge.objects.order_by("-id").first().id + 1000
+
+    response = owner_client.post(page(acme), {"accept": "1", "selected": [missing]})
+
+    assert response["Location"] == page(acme)
+    assert messages(response) == [
+        "Those suggestions have already been accepted or rejected"
+    ]
+    assert unchanged(pending)
+
+
+def test_rejecting_an_id_with_no_suggestion_says_it_was_dealt_with(
+    acme, pending, owner_client
+):
+    missing = SuggestCompanyMerge.objects.order_by("-id").first().id + 1000
+
+    response = owner_client.post(page(acme), {"reject": missing})
+
+    assert response["Location"] == page(acme)
+    assert messages(response) == [
+        "That suggestion has already been accepted or rejected"
+    ]
+    assert unchanged(pending)
+
+
 def test_accepting_nothing_says_so(acme, pending, owner_client):
     response = owner_client.post(page(acme), {"accept": "1"})
 
