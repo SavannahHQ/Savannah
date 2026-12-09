@@ -543,7 +543,13 @@ class Member(TaggableModel):
             self.first_seen = other_member.first_seen
         if other_member.last_seen is not None and (self.last_seen is None or self.last_seen < other_member.last_seen):
             self.last_seen = other_member.last_seen
-        if other_member.role == Member.BOT:
+        # A role a manager set by hand outlasts one that was set automatically.
+        if not self.auto_update_role:
+            pass
+        elif not other_member.auto_update_role:
+            self.role = other_member.role
+            self.auto_update_role = False
+        elif other_member.role == Member.BOT:
             self.role = Member.BOT
         elif other_member.role == Member.STAFF and self.role != Member.BOT:
             self.role = Member.STAFF
@@ -653,6 +659,7 @@ class MemberMergeRecord(models.Model):
             'phone_number': member.phone_number,
             'avatar_url': member.avatar_url,
             'role': member.role,
+            'auto_update_role': member.auto_update_role,
             'company': member.company_id,
             'identities': [ident.id for ident in Contact.objects.filter(member=member)],
             'tags': [tag.id for tag in member.tags.all()],
@@ -694,6 +701,7 @@ class MemberMergeRecord(models.Model):
             mailing_address=removed.get('mailing_address'),
             avatar_url=removed.get('avatar_url'),
             role=removed.get('role', Member.COMMUNITY),
+            auto_update_role=removed.get('auto_update_role', True),
         )
         try:
             member.company = Company.objects.get(id=removed.get('company'))
@@ -748,6 +756,8 @@ class MemberMergeRecord(models.Model):
                 self.merged_with.mailing_address = original.get('mailing_address')
             if original.get('role') != self.merged_with.role and removed.get('role') == self.merged_with.role:
                 self.merged_with.role = original.get('role')
+            if 'auto_update_role' in original and original['auto_update_role'] != self.merged_with.auto_update_role and removed.get('auto_update_role') == self.merged_with.auto_update_role:
+                self.merged_with.auto_update_role = original['auto_update_role']
             if original.get('company') != self.merged_with.company_id and removed.get('company') == self.merged_with.company_id:
                 self.merged_with.company_id = original.get('company')
 

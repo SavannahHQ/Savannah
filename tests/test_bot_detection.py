@@ -17,7 +17,7 @@ from django.core.management.base import CommandError
 
 from conftest import PASSWORD
 from corm.bots import DEFAULT_KNOWN_BOTS, is_bot_login, looks_like_bot
-from corm.models import Channel, Community, Contact, Member, Source
+from corm.models import Channel, Community, Contact, Member, MemberMergeRecord, Source
 from corm.plugins import PluginImporter
 from corm.plugins.discord import DiscordImporter
 from corm.plugins.github import GithubImporter
@@ -445,3 +445,116 @@ def test_mark_bots_without_a_community_runs_for_every_active_community(existing,
 def test_mark_bots_rejects_an_unknown_community(db):
     with pytest.raises(CommandError, match="There is no community 987654"):
         call_command("mark_bots", community_id=987654, stdout=io.StringIO())
+
+
+# Roles set by hand
+
+
+def member_form(member, **changes):
+    data = {
+        "name": member.name,
+        "company": member.company_id or "",
+        "role": member.role,
+        "email_address": member.email_address or "",
+        "avatar_url": "",
+        "phone_number": "",
+        "mailing_address": "",
+    }
+    data.update(changes)
+    return data
+
+
+def test_setting_a_role_by_hand_stops_detection_changing_it(owner_client, acme):
+    source, channel = add_source(acme.community, "corm.plugins.github", "acme-github")
+    member = add_member(acme.community, source, "renovate[bot]")
+    member.role = Member.BOT
+    member.save()
+
+    response = owner_client.post(f"/member/{member.id}/edit", member_form(member, role=Member.COMMUNITY))
+
+    assert response.status_code == 302
+    member.refresh_from_db()
+    assert member.role == Member.COMMUNITY
+    assert member.auto_update_role is False
+
+    # Neither the next import nor the nightly command turns it back.
+    PluginImporter(source).make_member(f"{source.connector}/renovate[bot]", detail="renovate[bot]", channel=channel, bot=True)
+    call_command("mark_bots", community_id=acme.community.id, stdout=io.StringIO())
+    assert role_of(member) == Member.COMMUNITY
+
+
+def test_saving_a_member_without_changing_the_role_keeps_detection_on(owner_client, acme):
+    member = acme.member
+
+    response = owner_client.post(f"/member/{member.id}/edit", member_form(member, name="Ada L."))
+
+    assert response.status_code == 302
+    member.refresh_from_db()
+    assert member.name == "Ada L."
+    assert member.auto_update_role is True
+
+
+def test_a_manager_can_hand_the_role_back_to_detection(owner_client, acme):
+    member = acme.member
+    member.auto_update_role = False
+    member.save()
+
+    response = owner_client.post(f"/member/{member.id}/settings", {"auto_update_role": "on", "auto_update_company": "on"})
+
+    assert response.status_code == 302
+    member.refresh_from_db()
+    assert member.auto_update_role is True
+
+
+def test_a_manager_of_another_community_cannot_set_a_members_role(globex_client, acme):
+    member = acme.member
+
+    response = globex_client.post(f"/member/{member.id}/edit", member_form(member, role=Member.BOT))
+
+    assert response.status_code == 404
+    member.refresh_from_db()
+    assert member.role == Member.COMMUNITY
+    assert member.auto_update_role is True
+
+
+# Merging
+
+
+def merge_pair(acme, *, kept, removed):
+    source, _ = add_source(acme.community, "corm.plugins.github", "acme-github")
+    keep = add_member(acme.community, source, "keep", role=kept[0], by_hand=kept[1])
+    gone = add_member(acme.community, source, "gone", role=removed[0], by_hand=removed[1])
+    keep.merge_with(gone)
+    keep.refresh_from_db()
+    return keep
+
+
+@pytest.mark.parametrize(
+    "kept, removed, role, by_hand",
+    [
+        # Detected roles merge as before: Bot wins, then Staff.
+        ((Member.COMMUNITY, False), (Member.BOT, False), Member.BOT, False),
+        ((Member.STAFF, False), (Member.BOT, False), Member.BOT, False),
+        ((Member.COMMUNITY, False), (Member.STAFF, False), Member.STAFF, False),
+        # A role set by hand on either side outlasts a detected one.
+        ((Member.COMMUNITY, True), (Member.BOT, False), Member.COMMUNITY, True),
+        ((Member.BOT, False), (Member.COMMUNITY, True), Member.COMMUNITY, True),
+        # Set by hand on both sides, the kept member's role stays.
+        ((Member.STAFF, True), (Member.BOT, True), Member.STAFF, True),
+    ],
+)
+def test_merging_members_keeps_a_role_set_by_hand(acme, kept, removed, role, by_hand):
+    merged = merge_pair(acme, kept=kept, removed=removed)
+
+    assert merged.role == role
+    assert merged.auto_update_role is not by_hand
+
+
+def test_undoing_a_merge_restores_whether_each_role_was_set_by_hand(acme):
+    merged = merge_pair(acme, kept=(Member.BOT, False), removed=(Member.COMMUNITY, True))
+
+    restored = MemberMergeRecord.objects.get(merged_with=merged).restore()
+
+    merged.refresh_from_db()
+    assert (merged.role, merged.auto_update_role) == (Member.BOT, True)
+    assert (restored.role, restored.auto_update_role) == (Member.COMMUNITY, False)

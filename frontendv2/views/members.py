@@ -1162,10 +1162,13 @@ class MemberSettingsForm(forms.ModelForm):
         fields = [
             # 'auto_update_name', 
             'auto_update_company', 
-            # 'auto_update_role', 
+            'auto_update_role', 
             # 'auto_update_email', 
             # 'auto_update_avatar'
             ]
+        help_texts = {
+            'auto_update_role': "Let Savannah change this member's role, for example to Bot or Staff. It is turned off when you set the role by hand.",
+        }
 
 
 class MemberEdit(SavannahView):
@@ -1199,8 +1202,14 @@ class MemberEdit(SavannahView):
     def as_view(request, member_id):
         view = MemberEdit(request, member_id)
         
-        if request.method == "POST" and view.form.is_valid():
-            view.form.save()
+        form = view.form
+        if request.method == "POST" and form.is_valid():
+            member = form.save(commit=False)
+            if 'role' in form.changed_data:
+                # A role set by hand is kept: bot detection and staff companies leave it alone.
+                member.auto_update_role = False
+            member.save()
+            form.save_m2m()
             return redirect('member_profile', member_id=member_id)
 
         return render(request, 'savannahv2/member_edit.html', view.context)
