@@ -1,7 +1,7 @@
 import datetime, pytz
 import uuid
 from django.apps import apps
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F, Q, Count, Max, QuerySet
 from django.contrib.auth.models import User, Group
 from django.contrib import messages
@@ -686,6 +686,7 @@ class MemberMergeRecord(models.Model):
         return record
 
 
+    @transaction.atomic
     def restore(self):
         now = datetime.datetime.utcnow()
 
@@ -735,7 +736,10 @@ class MemberMergeRecord(models.Model):
         original = self.data.get('original')
         if original:
             original_first_seen = datetime.datetime.strptime(original.get('first_seen'), '%Y-%m-%dT%H:%M:%S.%f')
-            original_last_seen = datetime.datetime.strptime(original.get('last_seen'), '%Y-%m-%dT%H:%M:%S.%f')
+            if original.get('last_seen'):
+                original_last_seen = datetime.datetime.strptime(original.get('last_seen'), '%Y-%m-%dT%H:%M:%S.%f')
+            else:
+                original_last_seen = None
             removed_first_seen = datetime.datetime.strptime(removed.get('first_seen'), '%Y-%m-%dT%H:%M:%S.%f')
             if removed.get('last_seen'):
                 removed_last_seen = datetime.datetime.strptime(removed.get('last_seen'), '%Y-%m-%dT%H:%M:%S.%f')

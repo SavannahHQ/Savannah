@@ -878,3 +878,63 @@ def test_undoing_a_merge_keeps_a_role_changed_by_hand_since(acme):
 
     merged.refresh_from_db()
     assert (merged.role, merged.auto_update_role) == (Member.STAFF, False)
+
+
+# Undoing merges
+
+
+def test_a_merge_of_members_never_seen_can_be_undone(acme):
+    source, _ = add_source(acme.community, "corm.plugins.api", "acme-api")
+    keep = add_member(acme.community, source, "keep")
+    gone = add_member(acme.community, source, "gone")
+    Member.objects.filter(pk__in=[keep.pk, gone.pk]).update(last_seen=None)
+    keep.refresh_from_db()
+    gone.refresh_from_db()
+    keep.merge_with(gone)
+
+    restored = MemberMergeRecord.objects.get(merged_with=keep).restore()
+
+    keep.refresh_from_db()
+    assert keep.last_seen is None
+    assert restored.last_seen is None
+    assert list(restored.contact_set.values_list("detail", flat=True)) == ["gone"]
+    assert list(keep.contact_set.values_list("detail", flat=True)) == ["keep"]
+
+
+def test_a_merge_recorded_before_roles_were_kept_can_be_undone(acme):
+    merged = merge_pair(
+        acme, kept=(Member.COMMUNITY, False), removed=(Member.BOT, False)
+    )
+    record = MemberMergeRecord.objects.get(merged_with=merged)
+    for side in ("removed", "original"):
+        del record.data[side]["auto_update_role"]
+    record.save()
+
+    restored = record.restore()
+
+    merged.refresh_from_db()
+    assert (merged.role, merged.auto_update_role) == (Member.COMMUNITY, True)
+    assert (restored.role, restored.auto_update_role) == (Member.BOT, True)
+
+
+def test_a_failed_undo_changes_nothing(acme, monkeypatch):
+    merged = merge_pair(
+        acme, kept=(Member.COMMUNITY, False), removed=(Member.BOT, False)
+    )
+    record = MemberMergeRecord.objects.get(merged_with=merged)
+    members = Member.objects.filter(community=acme.community).count()
+
+    def fail(self, *args, **kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(MemberMergeRecord, "delete", fail)
+    with pytest.raises(RuntimeError):
+        record.restore()
+
+    assert Member.objects.filter(community=acme.community).count() == members
+    assert sorted(merged.contact_set.values_list("detail", flat=True)) == [
+        "gone",
+        "keep",
+    ]
+    merged.refresh_from_db()
+    assert merged.role == Member.BOT
