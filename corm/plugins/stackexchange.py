@@ -419,9 +419,9 @@ class StackExchangeImporter(PluginImporter):
 
 
                     if comments_data.get('has_more', False):
-                        comment_page += 1
+                        posts_page += 1
                     else:
-                        comment_page = 0
+                        posts_page = 0
                         break
 
                 # Comments api call failed
