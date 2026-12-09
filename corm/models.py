@@ -473,6 +473,10 @@ class Member(TaggableModel):
             else:
                 MemberConnection.objects.filter(from_member=self, to_member=other, last_connected__lt=timestamp).update(last_connected=timestamp)
                 MemberConnection.objects.filter(from_member=other, to_member=self, last_connected__lt=timestamp).update(last_connected=timestamp)
+            if timestamp is not None:
+                # Older history imported later moves the start of the connection back
+                MemberConnection.objects.filter(from_member=self, to_member=other, first_connected__gt=timestamp).update(first_connected=timestamp)
+                MemberConnection.objects.filter(from_member=other, to_member=self, first_connected__gt=timestamp).update(first_connected=timestamp)
         else:              
             MemberConnection.objects.create(from_member=self, to_member=other, community=self.community, first_connected=timestamp, last_connected=timestamp, connection_count=count)
             MemberConnection.objects.create(from_member=other, to_member=self, community=self.community, first_connected=timestamp, last_connected=timestamp, connection_count=count)
