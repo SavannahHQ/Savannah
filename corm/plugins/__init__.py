@@ -9,6 +9,7 @@ from corm.models import Member, MemberWatch, Contact, Conversation, Contribution
 from corm.connectors import ConnectionManager
 from corm.email import EmailMessage
 from django.conf import settings
+from django.db import transaction
 from django.shortcuts import reverse
 from django.contrib.contenttypes.models import ContentType
 from notifications.signals import notify
@@ -278,10 +279,13 @@ class PluginImporter:
 
             for link in self.get_links(content):
                 try:
-                    hl = self.make_hyperlink(link)
-                    convo.links.add(hl)
-                except:
-                    pass # Keep going even if capturing the hyperlink fails
+                    # A savepoint, so a link that can't be saved leaves the rest of the import's transaction usable
+                    with transaction.atomic():
+                        hl = self.make_hyperlink(link)
+                        convo.links.add(hl)
+                except Exception:
+                    # Keep going even if capturing the hyperlink fails, and forget a link the savepoint rolled back
+                    self._link_cache.pop(link, None)
 
         if speaker and tstamp is not None:
             for watch in MemberWatch.objects.filter(member=speaker, start__lte=tstamp):

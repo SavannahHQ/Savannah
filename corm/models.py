@@ -948,9 +948,11 @@ class Hyperlink(models.Model):
     """
 
     community = models.ForeignKey(Community, on_delete=models.CASCADE)
-    url = models.URLField()
+    # Links in messages can be any length, so url and path have no limit. Neither
+    # column is unique or indexed, so there is no index row size to stay under.
+    url = models.TextField()
     host = models.CharField(max_length=256)
-    path = models.CharField(max_length=512)
+    path = models.TextField()
     content_type = models.CharField(max_length=64, null=True, blank=True)
     ignored = models.BooleanField(default=False, help_text='Ignore links that are not interesting to you, or are added automatically to conversations.')
 
