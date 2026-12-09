@@ -114,7 +114,7 @@ In `app.env`, at least:
 - `DJANGO_ALLOWED_HOSTS` (the same name as `SITE_DOMAIN`) and `SITE_ROOT` (`https://` and the name, no slash at the end).
 - `SECURE_HSTS_SECONDS` stays at `300` until you have logged in over HTTPS and everything works; then raise it to `31536000`.
 - The email settings, `DEFAULT_FROM_EMAIL`, `SERVER_EMAIL` and `ADMINS`.
-- The client IDs and secrets of the connectors you will use. Each provider's developer console asks for a callback address; it is on your `SITE_ROOT`.
+- The client IDs and secrets of the connectors you will use. Each provider's developer console asks for a callback address: `https://<SITE_DOMAIN>/<connector>/callback`, for example `https://<SITE_DOMAIN>/github/callback` or `https://<SITE_DOMAIN>/slack/callback`.
 - `MAX_IMPORT_HISTORY_DAYS`: 45 to start with, see [Backfilling history](#backfilling-history).
 
 gunicorn starts 3 worker processes with one thread each (`GUNICORN_WORKERS`, `GUNICORN_THREADS`). Give it about two workers per CPU. The workers use gunicorn's threaded worker class, so `GUNICORN_THREADS` can be raised later to serve more requests at once with less memory; check that pages stay correct under load before relying on it.
@@ -133,6 +133,8 @@ docker compose ps
 
 `up` builds the images first; the first build takes a few minutes. `web` runs the migrations before gunicorn starts, so it takes a minute to become healthy; `caddy` and `scheduler` wait for it. Follow along with `docker compose logs -f web caddy`. When Caddy logs `certificate obtained successfully`, open `https://<SITE_DOMAIN>/login/`.
 
+Each start prints the deployment checks. Five warnings are expected and do not stop anything: `security.W005` and `security.W021` (HSTS covers this name only and is not preloaded), `security.W008` (Caddy redirects HTTP to HTTPS, not Django), `fields.W340` on `corm.Opportunity.activities`, and `fields.E010` on `corm.UploadedFile.mapping`, which is reported as a warning despite its name. Every `manage.py` run, including each scheduled job, also prints a "Loaded plugin" line per connector and a `CryptographyDeprecationWarning`; that is noise, not a failure.
+
 If `web` keeps restarting, `docker compose logs web` shows why: usually a setting in `app.env` that Savannah or the image refuses (it names the variable), or an error from Django's deployment checks.
 
 ## The first user and the community
@@ -143,6 +145,8 @@ Create the administrator. Use the username you set as `SYSTEM_USER` (`admin` by 
 docker compose exec web python manage.py createsuperuser --username admin
 ```
 
+For a scripted setup, `createsuperuser --noinput --username admin --email <address>` reads the password from `DJANGO_SUPERUSER_PASSWORD` (pass it with `docker compose exec -e`).
+
 Then create the community, owned by that user. Either log in and go to `/community/new`, or:
 
 ```
@@ -150,6 +154,10 @@ docker compose exec web python manage.py createcommunity "Mautic"
 ```
 
 `createcommunity` makes the first staff user the owner; pass `--owner_id <user id>` to choose another. The community is active straight away, so the scheduled jobs include it. Open `/dashboard/<community id>/`, then add sources under **Sources**.
+
+**Sources** lists every connector, including those whose client ID and secret are not set in `app.env`. Clicking one of those sends you to the provider with no client ID, which shows an error; Twitter shows a server error instead. Set up a connector's credentials before adding it.
+
+The **API Integration** source is for tools that send activity to Savannah themselves, such as Zapier or a script. Add it under **Sources**; its channels page shows the token. Requests go to `https://<SITE_DOMAIN>/api/v1/` with the header `Authorization: Token <token>`. Open the community's dashboard before going to the API Integration add page, since that page works out the community from your session.
 
 Invite the other people who will look after the community under **Managers** (`/managers/<community id>/`); the invitation is sent by email. Only superusers and staff users with the "Can add Community" permission can create communities.
 
@@ -207,7 +215,7 @@ Before you start:
 
 - **Do not set up outgoing webhooks until the backfill is finished.** `level_check` sends one for every member who reaches a new level, and a year of history moves a lot of members up at once.
 - Choose a quiet time. Only one import runs at a time, so the hourly imports pause while a backfill runs and catch up afterwards from where they stopped.
-- RSS feeds cannot be backfilled: a feed only holds its most recent items. Other providers limit how fast and how far back their APIs can be read, and some plans keep only recent history. A full import pauses five seconds between channels; if a provider starts refusing requests, wait and try again later.
+- RSS feeds cannot be backfilled: a feed only holds its most recent items. The first import takes everything in the feed, however old, whatever `MAX_IMPORT_HISTORY_DAYS` says. Other providers limit how fast and how far back their APIs can be read, and some plans keep only recent history. A full import pauses five seconds between channels; if a provider starts refusing requests, wait and try again later.
 
 Then, one source at a time:
 
@@ -328,11 +336,11 @@ Restore onto a running installation, or onto a new server prepared as in [Config
    docker compose exec backup dropdb --maintenance-db=postgres savannah_before_restore_20261209T101500Z
    ```
 
-4. Restore the media files. Extract them as the web container's user, so that their owner is right:
+4. Restore the media files. Extract them as the app's user, so that their owner is right. Use the `scheduler` service: it runs the same image as `web` but never builds it, so a restore cannot pick up newer code by accident:
 
    ```
    docker compose cp backup:/backups/savannah-media-20261209T023000Z.tar.gz /tmp/media.tar.gz
-   docker compose run --rm --no-deps -T --entrypoint tar web -xzf - -C /srv/savannah/media < /tmp/media.tar.gz
+   docker compose run --rm --no-deps -T --entrypoint tar scheduler -xzf - -C /srv/savannah/media < /tmp/media.tar.gz
    rm /tmp/media.tar.gz
    ```
 
@@ -367,6 +375,7 @@ Moving to a new PostgreSQL major version needs a dump and restore: make a backup
 
 - `docker compose logs -f web scheduler caddy backup`. Docker keeps up to 100 MB of logs per service.
 - A management command: `docker compose exec web python manage.py <command>`. Imports and other scheduled jobs are the exception: run those in the scheduler container, as described under [Scheduled jobs](#scheduled-jobs).
+- `deploy/compose.yml` fixes the project name (`savannah-prod`) and the image names (`savannah-app`, `savannah-backup`). A second copy on the same host, such as a staging site, needs its own `name:` and image names, or it replaces the production images when it builds.
 - Access logs (Caddy's, in `docker compose logs caddy`) contain request addresses; treat them as sensitive.
 - Django's deployment checks: `docker compose exec web python manage.py check --deploy`. They also run every time `web` starts, and an error stops it.
 - To see Django's debug pages while troubleshooting, set `DJANGO_DEBUG=true` and `SAVANNAH_ALLOW_DEBUG=true` in `app.env` and run `docker compose up -d`. Anyone who can reach the site then sees internal details on error pages: block access or keep it short, and put both back afterwards.
