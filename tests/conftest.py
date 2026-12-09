@@ -332,27 +332,30 @@ def web(monkeypatch):
     """Answers the HTTP requests sent with requests, so none of them reaches the network.
 
     Fill `responses` with `(method, url): (content_type, body)`, the URL without its
-    query string; every request sent is appended to `requests`. Any other request
-    raises, and fails the test even if the code under test catches the error.
-    Everything above the transport adapter runs as it would for real.
+    query string; every request sent is appended to `requests`. An answer may carry a
+    third item, the HTTP status (200 otherwise), and may instead be a function of the
+    request that returns such an answer. Any other request raises, and fails the test
+    even if the code under test catches the error. Everything above the transport
+    adapter runs as it would for real.
     """
     service = types.SimpleNamespace(responses={}, requests=[], unexpected=[])
 
     def send(adapter, request, **kwargs):
         service.requests.append(request)
         try:
-            content_type, body = service.responses[
-                (request.method, request.url.partition("?")[0])
-            ]
+            answer = service.responses[(request.method, request.url.partition("?")[0])]
         except KeyError:
             service.unexpected.append(f"{request.method} {request.url}")
             raise AssertionError(
                 f"Unexpected request: {request.method} {request.url}"
             ) from None
+        if callable(answer):
+            answer = answer(request)
+        content_type, body, *status = answer
         raw = HTTPResponse(
             body=io.BytesIO(body),
             headers={"Content-Type": content_type, "Content-Length": str(len(body))},
-            status=200,
+            status=status[0] if status else 200,
             preload_content=False,
         )
         return adapter.build_response(request, raw)
