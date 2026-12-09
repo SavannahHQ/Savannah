@@ -607,7 +607,7 @@ class EditCompany(SavannahView):
         if request.method == "POST" and view.form.is_valid():
             edited_company = view.form.save()
             if edited_company.is_staff != is_staff:
-                for member in Member.objects.filter(company=edited_company):
+                for member in Member.objects.filter(company=edited_company, auto_update_role=True):
                     if edited_company.is_staff != is_staff and member.role != Member.BOT:
                         if edited_company.is_staff:
                             member.role = Member.STAFF

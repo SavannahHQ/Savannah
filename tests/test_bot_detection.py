@@ -675,6 +675,64 @@ def test_a_manager_of_another_community_cannot_set_a_members_role(globex_client,
     assert member.auto_update_role is True
 
 
+def test_a_manager_of_another_community_cannot_change_member_settings(
+    globex_client, acme
+):
+    member = acme.member
+    member.auto_update_role = False
+    member.save()
+
+    response = globex_client.post(
+        f"/member/{member.id}/settings",
+        {"auto_update_role": "on", "auto_update_company": "on"},
+    )
+
+    assert response.status_code == 404
+    member.refresh_from_db()
+    assert member.auto_update_role is False
+
+
+def staff_company_form(company, is_staff):
+    data = {"name": company.name, "website": company.website or "", "domains": ""}
+    if is_staff:
+        data["is_staff"] = "on"
+    return data
+
+
+def test_making_a_company_staff_leaves_roles_set_by_hand_alone(owner_client, acme):
+    company = acme.company
+    by_hand = Member.objects.get(company=company, name__startswith="Ada")
+    by_hand.auto_update_role = False
+    by_hand.save()
+    automatic = Member.objects.get(company=company, name__startswith="Grace")
+
+    response = owner_client.post(
+        f"/company/{company.id}/edit", staff_company_form(company, True)
+    )
+    assert response.status_code == 302
+    assert (role_of(by_hand), role_of(automatic)) == (Member.COMMUNITY, Member.STAFF)
+
+    by_hand.role = Member.STAFF
+    by_hand.save()
+    owner_client.post(f"/company/{company.id}/edit", staff_company_form(company, False))
+    assert (role_of(by_hand), role_of(automatic)) == (Member.STAFF, Member.COMMUNITY)
+
+
+def test_joining_a_staff_company_leaves_a_role_set_by_hand_alone(acme):
+    staff = acme.company
+    staff.is_staff = True
+    staff.tag = acme.tag
+    staff.save()
+    source, _ = add_source(acme.community, "corm.plugins.api", "acme-api")
+    by_hand = add_member(acme.community, source, "kim", by_hand=True)
+    automatic = add_member(acme.community, source, "lee")
+
+    by_hand.set_company(staff)
+    automatic.set_company(staff)
+
+    assert (role_of(by_hand), role_of(automatic)) == (Member.COMMUNITY, Member.STAFF)
+
+
 # Merging
 
 
@@ -720,3 +778,17 @@ def test_undoing_a_merge_restores_whether_each_role_was_set_by_hand(acme):
     merged.refresh_from_db()
     assert (merged.role, merged.auto_update_role) == (Member.BOT, True)
     assert (restored.role, restored.auto_update_role) == (Member.COMMUNITY, False)
+
+
+def test_undoing_a_merge_keeps_a_role_changed_by_hand_since(acme):
+    """If the merged member's role was set by hand after the merge, it stays so."""
+    merged = merge_pair(
+        acme, kept=(Member.BOT, False), removed=(Member.COMMUNITY, True)
+    )
+    merged.role = Member.STAFF
+    merged.save()
+
+    MemberMergeRecord.objects.get(merged_with=merged).restore()
+
+    merged.refresh_from_db()
+    assert (merged.role, merged.auto_update_role) == (Member.STAFF, False)

@@ -440,12 +440,12 @@ class Member(TaggableModel):
 
     def set_company(self, company):
         if company is None:
-            if self.company.is_staff and self.role == Member.STAFF:
+            if self.company.is_staff and self.role == Member.STAFF and self.auto_update_role:
                 self.role = Member.COMMUNITY
             self.tags.remove(company.tag)
             self.company = None
         else:
-            if company.is_staff and self.role == Member.COMMUNITY:
+            if company.is_staff and self.role == Member.COMMUNITY and self.auto_update_role:
                 self.role = Member.STAFF
             self.tags.add(company.tag)
             self.company = company
@@ -756,8 +756,9 @@ class MemberMergeRecord(models.Model):
                 self.merged_with.mailing_address = original.get('mailing_address')
             if original.get('role') != self.merged_with.role and removed.get('role') == self.merged_with.role:
                 self.merged_with.role = original.get('role')
-            if 'auto_update_role' in original and original['auto_update_role'] != self.merged_with.auto_update_role and removed.get('auto_update_role') == self.merged_with.auto_update_role:
-                self.merged_with.auto_update_role = original['auto_update_role']
+                # Whether the role was set by hand goes back with the role.
+                if 'auto_update_role' in original:
+                    self.merged_with.auto_update_role = original['auto_update_role']
             if original.get('company') != self.merged_with.company_id and removed.get('company') == self.merged_with.company_id:
                 self.merged_with.company_id = original.get('company')
 
