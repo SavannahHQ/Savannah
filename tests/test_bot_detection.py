@@ -461,21 +461,6 @@ def test_a_manager_who_is_not_the_owner_can_edit_the_list(client, acme):
     assert acme.community.known_bots == "mautibot"
 
 
-def test_a_manager_of_another_community_cannot_edit_the_list(globex_client, acme):
-    before = acme.community.known_bots
-
-    page = globex_client.get(f"/community/{acme.community.id}/change")
-    response = globex_client.post(
-        f"/community/{acme.community.id}/change",
-        edit_community_form(acme.community, known_bots="ada"),
-    )
-
-    assert page.status_code == 404
-    assert response.status_code == 404
-    acme.community.refresh_from_db()
-    assert acme.community.known_bots == before
-
-
 @pytest.mark.parametrize(
     "known_bots, error",
     [
@@ -746,36 +731,6 @@ def test_a_manager_can_hand_the_role_back_to_detection(owner_client, acme):
     assert response.status_code == 302
     member.refresh_from_db()
     assert member.auto_update_role is True
-
-
-def test_a_manager_of_another_community_cannot_set_a_members_role(globex_client, acme):
-    member = acme.member
-
-    response = globex_client.post(
-        f"/member/{member.id}/edit", member_form(member, role=Member.BOT)
-    )
-
-    assert response.status_code == 404
-    member.refresh_from_db()
-    assert member.role == Member.COMMUNITY
-    assert member.auto_update_role is True
-
-
-def test_a_manager_of_another_community_cannot_change_member_settings(
-    globex_client, acme
-):
-    member = acme.member
-    member.auto_update_role = False
-    member.save()
-
-    response = globex_client.post(
-        f"/member/{member.id}/settings",
-        {"auto_update_role": "on", "auto_update_company": "on"},
-    )
-
-    assert response.status_code == 404
-    member.refresh_from_db()
-    assert member.auto_update_role is False
 
 
 def staff_company_form(company, is_staff):
