@@ -603,6 +603,49 @@ def test_accepting_selected_suggestions(acme, pending, owner_client):
     assert "<b>1</b> Company has been merged" in response.content.decode()
 
 
+def test_a_batch_skips_a_suggestion_an_earlier_merge_removed(acme, owner_client):
+    first = company(acme, "Initech", members=1)
+    second = company(acme, "Initrode", members=2)
+    third = company(acme, "Intertrode", members=3)
+    second_into_third = SuggestCompanyMerge.objects.create(
+        community=acme.community, source_company=second, destination_company=third
+    )
+    first_into_second = SuggestCompanyMerge.objects.create(
+        community=acme.community, source_company=first, destination_company=second
+    )
+
+    response = owner_client.post(
+        page(acme),
+        {"accept": "1", "selected": [second_into_third.id, first_into_second.id]},
+        follow=True,
+    )
+
+    assert response.status_code == 200
+    assert not Company.objects.filter(id=second.id).exists()
+    assert third.member_set.count() == 5
+    assert Company.objects.filter(id=first.id).exists()
+    assert not SuggestCompanyMerge.objects.filter(id=first_into_second.id).exists()
+    assert "<b>1</b> Company has been merged" in response.content.decode()
+
+
+def test_a_batch_with_a_malformed_id_changes_nothing(acme, pending, owner_client):
+    response = owner_client.post(page(acme), {"accept": "1", "selected": [pending.id, "abc"]})
+
+    assert response.status_code == 404
+    assert unchanged(pending)
+
+
+def test_a_rejected_suggestion_cannot_be_accepted(acme, pending, owner_client):
+    pending.reject(acme.owner)
+
+    response = owner_client.post(page(acme), {"accept": "1", "selected": [pending.id]})
+
+    assert response.status_code == 404
+    pending.refresh_from_db()
+    assert pending.status == Suggestion.REJECTED
+    assert Company.objects.filter(id=pending.source_company_id).exists()
+
+
 def test_accepting_nothing_says_so(acme, pending, owner_client):
     response = owner_client.post(page(acme), {"accept": "1"}, follow=True)
 
