@@ -181,12 +181,13 @@ class Command(BaseCommand):
         ).prefetch_related('domains').order_by('id')
         existing_pairs = SuggestCompanyMerge.objects.filter(community=community).values_list('source_company_id', 'destination_company_id')
 
-        merge_count = 0
+        suggestions = []
         for source_company, destination_company, reason in find_company_merges(companies, existing_pairs):
             if self.verbosity >= 3:
                 print("[%s] %s -> [%s] %s (%s)" % (source_company.id, source_company, destination_company.id, destination_company, reason))
-            SuggestCompanyMerge.objects.create(community=community, source_company=source_company, destination_company=destination_company, reason=reason)
-            merge_count += 1
+            suggestions.append(SuggestCompanyMerge(community=community, source_company=source_company, destination_company=destination_company, reason=reason))
+        SuggestCompanyMerge.objects.bulk_create(suggestions)
+        merge_count = len(suggestions)
 
         # Notify managers of new suggestions
         print("Suggested %s company merges" % merge_count)

@@ -1665,18 +1665,18 @@ class SuggestCompanyMerge(Suggestion):
     source_company = models.ForeignKey(Company, related_name='merge_to_suggestions', on_delete=models.CASCADE)
     destination_company = models.ForeignKey(Company, related_name='merge_with_suggestions', on_delete=models.CASCADE)
 
+    @transaction.atomic
     def accept_action(self, user):
         # Merging deletes the source company, and this suggestion with it.
-        with transaction.atomic():
-            source, destination = self.source_company, self.destination_company
-            destination.is_staff |= source.is_staff
-            if destination.tag is None and source.tag is not None:
-                # The source's members already have its tag; give it to the destination's too.
-                for member in destination.member_set.all():
-                    member.tags.add(source.tag)
-                destination.tag = source.tag
-            destination.save()
-            destination.merge_with(source)
+        source, destination = self.source_company, self.destination_company
+        destination.is_staff |= source.is_staff
+        if destination.tag is None and source.tag is not None:
+            # The source's members already have its tag; give it to the destination's too.
+            for member in destination.member_set.all():
+                member.tags.add(source.tag)
+            destination.tag = source.tag
+        destination.save()
+        destination.merge_with(source)
         return False
 
 def pluralize(count, singular, plural=None):

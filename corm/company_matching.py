@@ -24,6 +24,8 @@ this order (the first rule that pairs them gives the reason):
 
 Containment is never enough: "Acme" and "Acme Labs" are not suggested.
 """
+
+import functools
 import re
 import unicodedata
 from urllib.parse import urlsplit
@@ -31,20 +33,23 @@ from urllib.parse import urlsplit
 from django.conf import settings
 
 # Dropped from the end of names when they appear as whole words.
-LEGAL_SUFFIXES = frozenset((
-    "inc", "ltd", "llc", "gmbh", "ag", "sa", "srl", "bv", "limited", "corp",
-    "corporation", "plc", "sas", "sarl", "oy", "ab",
-))
+LEGAL_SUFFIXES = frozenset(
+    (
+        "inc ltd llc gmbh ag sa srl bv limited corp corporation plc sas sarl oy ab"
+    ).split()
+)
 
 # Words that say what a company does rather than who it is. They are only
 # trimmed from the end of a name, and only while at least two words remain, so
 # "Aivie Marketing Automation" also matches "aiviemarketing" but "Acme
 # Marketing" never matches plain "Acme".
-GENERIC_WORDS = frozenset((
-    "automation", "marketing", "software", "solutions", "technologies",
-    "technology", "consulting", "services", "systems", "digital", "group",
-    "agency", "international", "company",
-))
+GENERIC_WORDS = frozenset(
+    (
+        "automation marketing software solutions technologies technology "
+        "consulting services systems digital group agency international "
+        "company"
+    ).split()
+)
 
 # Second-level labels that come before a country code, as in example.co.uk.
 SECOND_LEVEL_LABELS = frozenset(("co", "com", "org", "net", "ac", "gov", "edu"))
@@ -52,11 +57,12 @@ SECOND_LEVEL_LABELS = frozenset(("co", "com", "org", "net", "ac", "gov", "edu"))
 # Hosts where many organisations have a page. Only a path on one of these says
 # which organisation a website belongs to: the bare host is never a website
 # match, and it gives no domain stem.
-SHARED_PLATFORM_HOSTS = frozenset((
-    "linkedin.com", "facebook.com", "github.com", "gitlab.com", "twitter.com",
-    "x.com", "medium.com", "sites.google.com", "youtube.com", "instagram.com",
-    "crunchbase.com",
-))
+SHARED_PLATFORM_HOSTS = frozenset(
+    (
+        "linkedin.com facebook.com github.com gitlab.com twitter.com x.com "
+        "medium.com sites.google.com youtube.com instagram.com crunchbase.com"
+    ).split()
+)
 
 # A dotted name is read as a domain when it starts with "www." or ends in one of
 # these, or in a two-letter country code that is not in NOT_COUNTRY_CODES.
@@ -65,7 +71,9 @@ GENERIC_TLDS = frozenset(("com", "org", "net", "io", "co"))
 
 # Two-letter endings that, in a name, are far more likely to be a file
 # extension or a language than a country.
-NOT_COUNTRY_CODES = frozenset(("js", "ts", "py", "rb", "rs", "pl", "md", "sh", "cs", "fs", "go"))
+NOT_COUNTRY_CODES = frozenset(
+    ("js", "ts", "py", "rb", "rs", "pl", "md", "sh", "cs", "fs", "go")
+)
 
 # Keys shorter than this are never compared: short names collide too easily.
 MIN_KEY_LENGTH = 4
@@ -77,11 +85,17 @@ _WORD = re.compile(r"[^\W_]+")
 def _fold(text):
     """Casefold and strip accents, so "Société" becomes "societe"."""
     decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold().strip()
+    return (
+        "".join(c for c in decomposed if not unicodedata.combining(c))
+        .casefold()
+        .strip()
+    )
 
 
+@functools.lru_cache(maxsize=None)
 def _public_domains():
-    return {domain.casefold() for domain in settings.PUBLIC_EMAIL_DOMAINS}
+    """settings.PUBLIC_EMAIL_DOMAINS, casefolded, read once."""
+    return frozenset(domain.casefold() for domain in settings.PUBLIC_EMAIL_DOMAINS)
 
 
 def _strip_www(host):
@@ -90,7 +104,10 @@ def _strip_www(host):
 
 def _is_shared_platform(host):
     host = _strip_www(host)
-    return any(host == shared or host.endswith("." + shared) for shared in SHARED_PLATFORM_HOSTS)
+    return any(
+        host == shared or host.endswith("." + shared)
+        for shared in SHARED_PLATFORM_HOSTS
+    )
 
 
 def _is_domain_name(folded):
@@ -103,7 +120,10 @@ def _is_domain_name(folded):
 
 
 def _registered_labels(host):
-    """The labels of a host before its top-level domain: www.example.co.uk gives ["example"]."""
+    """The labels of a host before its top-level domain.
+
+    www.example.co.uk gives ["example"].
+    """
     labels = _strip_www(host).split(".")[:-1]
     if len(labels) > 1 and labels[-1] in SECOND_LEVEL_LABELS:
         labels = labels[:-1]
@@ -116,14 +136,18 @@ def _key(words):
 
 
 def name_words(name):
-    """The words of a company name, folded, without punctuation or trailing legal suffixes.
+    """A company name's words, folded, without punctuation or trailing legal suffixes.
 
     A name that is a domain ("www.acquia.com", see _is_domain_name) loses its
     "www." and its top-level domain first.
     """
     folded = _fold(name or "")
     if _is_domain_name(folded):
-        words = [word for label in _registered_labels(folded) for word in _WORD.findall(label)]
+        words = [
+            word
+            for label in _registered_labels(folded)
+            for word in _WORD.findall(label)
+        ]
     else:
         # Dots and apostrophes join letters ("S.A.", "O'Neil") rather than split words.
         words = _WORD.findall(re.sub(r"[.'’]", "", folded))
@@ -191,8 +215,10 @@ def domain_stem(host):
 def _better(company, other):
     """The company that should survive a merge: a staff company, then a tagged
     one, then the one with more members, then more domains, then the older one."""
+
     def rank(c):
         return (c.is_staff, c.tag_id is not None, c.member_count, c.domain_count, -c.id)
+
     return company if rank(company) >= rank(other) else other
 
 
@@ -206,7 +232,7 @@ def find_company_merges(companies, existing_pairs=()):
     companies = list(companies)
     seen = {frozenset(pair) for pair in existing_pairs}
 
-    def pairs_in(groups, describe):
+    def pairs_in(groups, reason):
         for key, group in groups.items():
             unique = list({c.id: c for c in group}.values())
             if len(unique) < 2:
@@ -221,7 +247,7 @@ def find_company_merges(companies, existing_pairs=()):
                 if pair in seen:
                     continue
                 seen.add(pair)
-                yield source, destination, describe(key, source, destination)[:256]
+                yield source, destination, reason.format(key=key, source=source)[:256]
 
     by_domain, by_website, by_name, by_stem = {}, {}, {}, {}
     for company in companies:
@@ -244,9 +270,9 @@ def find_company_merges(companies, existing_pairs=()):
             if stem:
                 by_stem.setdefault(stem, []).append((company, host))
 
-    yield from pairs_in(by_domain, lambda key, s, d: "Domain match: %s" % key)
-    yield from pairs_in(by_website, lambda key, s, d: "Website match: %s" % key)
-    yield from pairs_in(by_name, lambda key, s, d: "Name match: %s" % s.name)
+    yield from pairs_in(by_domain, "Domain match: {key}")
+    yield from pairs_in(by_website, "Website match: {key}")
+    yield from pairs_in(by_name, "Name match: {source.name}")
 
     # A company named after another company's domain.
     for name_key, named in by_name.items():
@@ -260,4 +286,4 @@ def find_company_merges(companies, existing_pairs=()):
                 seen.add(pair)
                 destination = _better(company, owner)
                 source = owner if destination is company else company
-                yield source, destination, ("Name match: %s (%s)" % (company.name, host))[:256]
+                yield source, destination, f"Name match: {company.name} ({host})"[:256]

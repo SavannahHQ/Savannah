@@ -1,7 +1,6 @@
 import datetime
 
 import pytest
-
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management import call_command
@@ -10,8 +9,15 @@ from django.urls import reverse
 from notifications.models import Notification
 
 from corm.company_matching import domain_stem, name_keys, normalise_name
+from corm.models import (
+    Company,
+    CompanyDomains,
+    Member,
+    SuggestCompanyMerge,
+    Suggestion,
+    Tag,
+)
 from frontendv2.views.suggestions import CompanyMergeSuggestions
-from corm.models import Company, CompanyDomains, Member, Suggestion, SuggestCompanyMerge, Tag
 
 pytestmark = pytest.mark.django_db
 
@@ -20,7 +26,9 @@ QUERIES_FOR_THE_PAGE = 23
 
 
 def company(fixture, name, *domains, website=None, members=0):
-    created = Company.objects.create(community=fixture.community, name=name, website=website)
+    created = Company.objects.create(
+        community=fixture.community, name=name, website=website
+    )
     for domain in domains:
         CompanyDomains.objects.create(company=created, domain=domain)
     now = datetime.datetime.utcnow()
@@ -42,7 +50,8 @@ def suggest(fixture):
 
 def pairs(suggestions):
     return {
-        frozenset((s.source_company.name, s.destination_company.name)) for s in suggestions
+        frozenset((s.source_company.name, s.destination_company.name))
+        for s in suggestions
     }
 
 
@@ -202,13 +211,18 @@ def test_websites_on_a_shared_host_need_the_same_path(acme):
     suggest(acme)
 
     assert not suggested_between(first, second).exists()
-    assert suggested_between(first, third).get().reason == "Website match: github.com/initech"
+    assert (
+        suggested_between(first, third).get().reason
+        == "Website match: github.com/initech"
+    )
 
 
 def test_websites_need_the_whole_path_to_match(acme):
     first = company(acme, "Initech", website="https://example.org/initech/one")
     second = company(acme, "Hooli", website="https://example.org/initech/two")
-    third = company(acme, "Initech One", website="https://Example.org/initech/one/?ref=x#top")
+    third = company(
+        acme, "Initech One", website="https://Example.org/initech/one/?ref=x#top"
+    )
 
     suggest(acme)
 
@@ -286,7 +300,9 @@ def test_one_name_containing_another_is_not_a_match(acme):
     assert not SuggestCompanyMerge.objects.filter(source_company=labs).exists()
     assert not SuggestCompanyMerge.objects.filter(destination_company=labs).exists()
     assert not SuggestCompanyMerge.objects.filter(source_company=marketing).exists()
-    assert not SuggestCompanyMerge.objects.filter(destination_company=marketing).exists()
+    assert not SuggestCompanyMerge.objects.filter(
+        destination_company=marketing
+    ).exists()
 
 
 def test_a_legal_suffix_is_only_dropped_from_the_end_of_a_name(acme):
@@ -338,7 +354,9 @@ def test_a_staff_company_is_kept_ahead_of_one_with_more_members(acme):
     staff.is_staff = True
     staff.save()
     tagged = company(acme, "initech", members=3)
-    tagged.tag = Tag.objects.create(community=acme.community, name="initech", color="ff0000")
+    tagged.tag = Tag.objects.create(
+        community=acme.community, name="initech", color="ff0000"
+    )
     tagged.save()
     bigger = company(acme, "INITECH", members=5)
 
@@ -350,7 +368,9 @@ def test_a_staff_company_is_kept_ahead_of_one_with_more_members(acme):
 
 def test_a_tagged_company_is_kept_ahead_of_one_with_more_members(acme):
     tagged = company(acme, "Initech", members=1)
-    tagged.tag = Tag.objects.create(community=acme.community, name="initech", color="ff0000")
+    tagged.tag = Tag.objects.create(
+        community=acme.community, name="initech", color="ff0000"
+    )
     tagged.save()
     bigger = company(acme, "initech", members=3)
 
@@ -363,7 +383,9 @@ def test_accepting_keeps_the_merged_company_s_staff_flag_and_tag(acme):
     kept = company(acme, "Initech", members=1)
     merged = company(acme, "initech", members=1)
     merged.is_staff = True
-    merged.tag = Tag.objects.create(community=acme.community, name="initech", color="ff0000")
+    merged.tag = Tag.objects.create(
+        community=acme.community, name="initech", color="ff0000"
+    )
     merged.save()
     suggestion = SuggestCompanyMerge.objects.create(
         community=acme.community, source_company=merged, destination_company=kept
@@ -381,7 +403,9 @@ def test_accepting_keeps_the_kept_company_s_own_tag(acme):
     kept.tag = Tag.objects.create(community=acme.community, name="kept", color="00ff00")
     kept.save()
     merged = company(acme, "initech")
-    merged.tag = Tag.objects.create(community=acme.community, name="merged", color="ff0000")
+    merged.tag = Tag.objects.create(
+        community=acme.community, name="merged", color="ff0000"
+    )
     merged.save()
     suggestion = SuggestCompanyMerge.objects.create(
         community=acme.community, source_company=merged, destination_company=kept
@@ -491,7 +515,9 @@ def pending(acme):
 
 
 def page(fixture):
-    return reverse("company_merge_suggestions", kwargs={"community_id": fixture.community.id})
+    return reverse(
+        "company_merge_suggestions", kwargs={"community_id": fixture.community.id}
+    )
 
 
 def unchanged(suggestion):
@@ -525,7 +551,9 @@ def make_suggestions(fixture, count):
     for number in range(count):
         SuggestCompanyMerge.objects.create(
             community=fixture.community,
-            source_company=company(fixture, f"Initech {number}", f"initech{number}.org", members=1),
+            source_company=company(
+                fixture, f"Initech {number}", f"initech{number}.org", members=1
+            ),
             destination_company=company(fixture, f"Initech {number} Group", members=2),
             reason=f"Suggestion {number}",
         )
@@ -587,9 +615,7 @@ def test_rejecting_a_suggestion(acme, pending, owner_client):
     pending.refresh_from_db()
     assert pending.status == Suggestion.REJECTED
     assert pending.actioned_by == acme.owner
-    assert "you won&#x27;t see it again" in response.content.decode() or (
-        "you won't see it again" in response.content.decode()
-    )
+    assert "you won't see it again" in response.content.decode()
 
 
 def test_accepting_selected_suggestions(acme, pending, owner_client):
@@ -629,7 +655,9 @@ def test_a_batch_skips_a_suggestion_an_earlier_merge_removed(acme, owner_client)
 
 
 def test_a_batch_with_a_malformed_id_changes_nothing(acme, pending, owner_client):
-    response = owner_client.post(page(acme), {"accept": "1", "selected": [pending.id, "abc"]})
+    response = owner_client.post(
+        page(acme), {"accept": "1", "selected": [pending.id, "abc"]}
+    )
 
     assert response.status_code == 404
     assert unchanged(pending)
@@ -649,9 +677,7 @@ def test_a_rejected_suggestion_cannot_be_accepted(acme, pending, owner_client):
 def test_accepting_nothing_says_so(acme, pending, owner_client):
     response = owner_client.post(page(acme), {"accept": "1"}, follow=True)
 
-    assert "You haven&#x27;t selected" in response.content.decode() or (
-        "You haven't selected" in response.content.decode()
-    )
+    assert "You haven't selected" in response.content.decode()
     assert unchanged(pending)
 
 
