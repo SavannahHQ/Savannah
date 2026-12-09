@@ -157,6 +157,8 @@ Invite the other people who will look after the community under **Managers** (`/
 
 The `scheduler` service runs `deploy/crontab` with supercronic. Every job runs `manage.py` through `savannah-job`, which logs a line when the job starts and when it ends, with its exit status and duration. See them with `docker compose logs -f scheduler`. Times are UTC.
 
+Run exactly one `scheduler` against a database. Imports take turns through a lock inside that container, so a second scheduler, on this machine or another, could import the same channel twice at once.
+
 | When | Command | Why then |
 | --- | --- | --- |
 | Every 5 minutes | `process_uploads` | Processes CSV files that people upload for import; they should not wait long. Only one run at a time. |
