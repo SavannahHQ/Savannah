@@ -490,8 +490,10 @@ class PluginImporter:
             full_import = self.full_import
             first_import = self.first_import
             # The next import starts from when this one started, so that nothing
-            # posted while it runs is missed. If it fails, the next one starts from
-            # where this one did.
+            # posted while it runs is missed. Nothing is saved until the import ends:
+            # one that fails or is stopped part way is started again from where this
+            # one did (the whole window, for a first import). The import command's
+            # pidfile keeps two imports from running at once.
             previous_last_import = channel.last_import
             import_started = datetime.datetime.utcnow()
             # Only the fields this method changes are saved, so that edits made in the
@@ -501,19 +503,12 @@ class PluginImporter:
                 if channel.first_import is None:
                     channel.first_import = import_started
                     first_import = True
-                    channel.save(update_fields=['first_import'])
 
                 if channel.last_import and not self.full_import:
                     from_date = channel.last_import
                 else:
                     from_date = datetime.datetime.utcnow() - datetime.timedelta(days=settings.MAX_IMPORT_HISTORY_DAYS)
                     full_import = True
-                    if channel.last_import is None:
-                        # Mark a first import as started, so that the next run does not
-                        # also start one. A backfill leaves last_import alone, so that
-                        # stopping it part way loses nothing.
-                        channel.last_import = import_started
-                        channel.save(update_fields=['last_import'])
                 if self.verbosity >= 2:
                     print("From %s since %s" % (channel.name, from_date))
 

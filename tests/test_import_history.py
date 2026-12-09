@@ -131,3 +131,22 @@ def test_changes_made_to_a_channel_during_an_import_are_kept(acme):
     channel.refresh_from_db()
     assert channel.enabled is False
     assert channel.tag == acme.tag
+
+
+def test_an_interrupted_first_import_is_started_again_over_the_whole_history(
+    acme, settings
+):
+    """A first import that is stopped part way is not taken for one that finished."""
+    settings.MAX_IMPORT_HISTORY_DAYS = 45
+    channel = add_channel(acme.community)
+
+    with pytest.raises(KeyboardInterrupt):
+        RecordingImporter(channel.source, fail=KeyboardInterrupt()).run()
+    channel.refresh_from_db()
+    assert channel.first_import is None
+    assert channel.last_import is None
+
+    retry = RecordingImporter(channel.source)
+    retry.run(new_only=True)
+
+    assert retry.windows[0] < datetime.datetime.utcnow() - datetime.timedelta(days=44)
