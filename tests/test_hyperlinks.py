@@ -130,12 +130,12 @@ def test_a_failed_link_is_reported_by_host_only(acme, capsys):
     bad_host = "x" * 300 + ".example.com"
 
     import_message(
-        acme, f"Broken http://{bad_host}/reset?token=secret123", importer=importer
+        acme, f"Broken http://{bad_host}/files/report.pdf?signature=abc123", importer=importer
     )
 
     output = capsys.readouterr().out
     assert f"Failed to record link to {bad_host}: DataError" in output
-    assert "secret123" not in output
+    assert "abc123" not in output
 
 
 def test_a_link_that_cannot_be_recorded_does_not_stop_the_import(acme):
