@@ -27,7 +27,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.shortcuts import redirect, render, reverse
 from django.urls import path
-from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 
 from corm.plugins import BasePlugin, PluginImporter
 from corm.models import Source, Contribution, ContributionType
@@ -99,6 +99,7 @@ def retry_after(response, fallback):
     return max(0, min(seconds, JIRA_MAX_RETRY_AFTER))
 
 
+@sensitive_variables('token')
 def jira_get(server, email, token, api_path, params=None, retries=None, timeout=None, verbose=False):
     """GET a Jira REST resource as JSON, waiting and retrying when Jira limits the rate.
 
@@ -114,6 +115,7 @@ def jira_get(server, email, token, api_path, params=None, retries=None, timeout=
     if verbose or settings.DEBUG:
         print("API Call: %s" % url)
 
+    @sensitive_variables('token')
     def get():
         try:
             return requests.get(

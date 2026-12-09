@@ -4,10 +4,12 @@ import json
 import re
 from urllib.parse import parse_qs, urlparse
 
+from unittest import mock
+
 import pytest
 
 from django.urls import reverse
-from django.views.debug import SafeExceptionReporterFilter
+from django.views.debug import ExceptionReporter, SafeExceptionReporterFilter
 
 from corm.models import Channel, Contact, Contribution, ContributionType, Source
 from corm.plugins import jira
@@ -131,7 +133,7 @@ def test_owner_connects_a_jira_site(owner_client, acme, web):
 
 
 def test_the_api_token_is_hidden_from_error_reports(owner_client, acme, web):
-    """An error report for the add form masks the token, as Django does for passwords."""
+    """The error report filter masks the posted token, as the sign-in form masks the password."""
     web.responses[("GET", MYSELF)] = as_json(ALICE)
 
     response = add_site(owner_client, acme.community)
@@ -139,6 +141,21 @@ def test_the_api_token_is_hidden_from_error_reports(owner_client, acme, web):
     shown = SafeExceptionReporterFilter().get_post_parameters(response.wsgi_request)
     assert shown["auth_secret"] != TOKEN
     assert shown["auth_id"] == EMAIL
+
+
+def test_an_error_report_from_the_add_form_does_not_contain_the_token(owner_client, acme, monkeypatch):
+    """A crash while checking the credentials is reported without the token anywhere in it."""
+    answer = mock.Mock(status_code=200)
+    answer.json.side_effect = RuntimeError("unexpected")
+    monkeypatch.setattr(jira.requests, "get", lambda *args, **kwargs: answer)
+    owner_client.raise_request_exception = False
+
+    response = add_site(owner_client, acme.community)
+
+    assert response.status_code == 500
+    report = ExceptionReporter(response.wsgi_request, *response.exc_info).get_traceback_html()
+    assert "RuntimeError" in report
+    assert TOKEN not in report
 
 
 def test_credentials_jira_rejects_are_a_form_error(owner_client, acme, web):
