@@ -831,7 +831,7 @@ def test_a_batch_skips_a_suggestion_an_earlier_merge_removed(acme, owner_client)
     assert messages(response) == ["<b>1</b> Company has been merged"]
 
 
-@pytest.mark.parametrize("malformed", ["abc", str(2**63)])
+@pytest.mark.parametrize("malformed", ["abc", str(2**31), str(2**63)])
 def test_a_batch_with_a_malformed_id_changes_nothing(
     acme, pending, owner_client, malformed
 ):
@@ -889,7 +889,7 @@ def test_rejecting_a_suggestion_twice_says_it_was_dealt_with(
 
 
 def test_rejecting_a_malformed_id_is_not_found(acme, pending, owner_client):
-    for malformed in ("abc", "", "-1", "0", str(2**63)):
+    for malformed in ("abc", "", "-1", "0", str(2**31), str(2**63)):
         assert owner_client.post(page(acme), {"reject": malformed}).status_code == 404
     assert unchanged(pending)
 

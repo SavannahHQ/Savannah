@@ -37,8 +37,23 @@ from django.conf import settings
 # Dropped from the end of names when they appear as whole words.
 LEGAL_SUFFIXES = frozenset(
     (
-        "inc ltd llc gmbh ag sa srl bv limited corp corporation plc sas sarl oy ab"
-    ).split()
+        "inc",
+        "ltd",
+        "llc",
+        "gmbh",
+        "ag",
+        "sa",
+        "srl",
+        "bv",
+        "limited",
+        "corp",
+        "corporation",
+        "plc",
+        "sas",
+        "sarl",
+        "oy",
+        "ab",
+    )
 )
 
 # Words that say what a company does rather than who it is. They are only
@@ -47,10 +62,21 @@ LEGAL_SUFFIXES = frozenset(
 # Marketing" never matches plain "Acme".
 GENERIC_WORDS = frozenset(
     (
-        "automation marketing software solutions technologies technology "
-        "consulting services systems digital group agency international "
-        "company"
-    ).split()
+        "automation",
+        "marketing",
+        "software",
+        "solutions",
+        "technologies",
+        "technology",
+        "consulting",
+        "services",
+        "systems",
+        "digital",
+        "group",
+        "agency",
+        "international",
+        "company",
+    )
 )
 
 # Second-level labels that come before a country code, as in example.co.uk.
