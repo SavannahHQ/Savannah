@@ -145,7 +145,15 @@ Create the administrator. Use the username you set as `SYSTEM_USER` (`admin` by 
 docker compose exec web python manage.py createsuperuser --username admin
 ```
 
-For a scripted setup, `createsuperuser --noinput --username admin --email <address>` reads the password from `DJANGO_SUPERUSER_PASSWORD` (pass it with `docker compose exec -e`).
+For a scripted setup, `createsuperuser --noinput` reads the password from `DJANGO_SUPERUSER_PASSWORD`. Read it without echoing it, and pass the variable by name so the password stays out of the shell history and the process list:
+
+```
+read -rs DJANGO_SUPERUSER_PASSWORD && export DJANGO_SUPERUSER_PASSWORD
+docker compose exec -e DJANGO_SUPERUSER_PASSWORD web python manage.py createsuperuser --noinput --username admin --email <address>
+unset DJANGO_SUPERUSER_PASSWORD
+```
+
+This way does not check the password's strength, so use a long random one.
 
 Then create the community, owned by that user. Either log in and go to `/community/new`, or:
 
@@ -308,6 +316,8 @@ Restore onto a running installation, or onto a new server prepared as in [Config
    docker compose up -d db backup
    ```
 
+   On a new server, also build the app image, which step 4 needs: `docker compose build web`.
+
 2. Choose the backup. Local backups are in `/backups`:
 
    ```
@@ -339,9 +349,8 @@ Restore onto a running installation, or onto a new server prepared as in [Config
 4. Restore the media files. Extract them as the app's user, so that their owner is right. Use the `scheduler` service: it runs the same image as `web` but never builds it, so a restore cannot pick up newer code by accident:
 
    ```
-   docker compose cp backup:/backups/savannah-media-20261209T023000Z.tar.gz /tmp/media.tar.gz
-   docker compose run --rm --no-deps -T --entrypoint tar scheduler -xzf - -C /srv/savannah/media < /tmp/media.tar.gz
-   rm /tmp/media.tar.gz
+   docker compose exec -T backup cat /backups/savannah-media-20261209T023000Z.tar.gz \
+     | docker compose run --rm --no-deps -T --entrypoint tar scheduler -xzf - -C /srv/savannah/media
    ```
 
 5. Start everything again: `docker compose up -d`. `web` applies any migrations the dump is missing, if the code is newer than the backup.
