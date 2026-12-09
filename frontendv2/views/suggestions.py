@@ -129,6 +129,10 @@ class CompanyCreationSuggestions(SavannahView):
             return redirect('company_suggestions', community_id=community_id)
         return render(request, 'savannahv2/company_suggestions.html', view.context)
 
+# The largest id a suggestion can have.
+MAX_ID = 2**31 - 1
+
+
 def _member_count(company_field):
     """The number of members of the company in company_field, as a subquery."""
     members = Member.objects.filter(company=OuterRef(company_field)).order_by().values('company')
@@ -162,13 +166,22 @@ class CompanyMergeSuggestions(SavannahView):
         )
         return list(suggestions.order_by("-created_at", "-id")[:self.MAX_SHOWN])
 
-    def pending_suggestion(self, suggestion_id):
-        """A pending suggestion of this community, or 404."""
+    @staticmethod
+    def suggestion_id(value):
+        """A suggestion id from the form, or 404 if it is not one."""
         try:
-            suggestion_id = int(suggestion_id)
+            suggestion_id = int(value)
         except (TypeError, ValueError):
             raise Http404("No such suggestion")
-        return get_object_or_404(SuggestCompanyMerge, id=suggestion_id, community=self.community, status__isnull=True)
+        if not 0 < suggestion_id <= MAX_ID:
+            raise Http404("No such suggestion")
+        return suggestion_id
+
+    def pending_suggestion(self, suggestion_id):
+        """The pending suggestion of this community with this id, or None if it
+        has been accepted or rejected (an accepted one is gone with its company)."""
+        suggestions = self.pending_suggestions.select_related('source_company', 'destination_company')
+        return suggestions.filter(id=suggestion_id).first()
 
     @login_required
     def as_view(request, community_id):
@@ -176,24 +189,29 @@ class CompanyMergeSuggestions(SavannahView):
 
         if request.method == 'POST':
             if 'reject' in request.POST:
-                suggestion = view.pending_suggestion(request.POST.get('reject'))
-                suggestion.reject(request.user)
-                messages.info(request, "Suggestion rejected, you won't see it again")
+                suggestion = view.pending_suggestion(view.suggestion_id(request.POST.get('reject')))
+                if suggestion is None:
+                    messages.warning(request, "That suggestion has already been accepted or rejected")
+                else:
+                    suggestion.reject(request.user)
+                    messages.info(request, "Suggestion rejected, you won't see it again")
             elif 'accept' in request.POST:
-                # Check every selected suggestion before merging anything.
-                selected = [view.pending_suggestion(suggestion_id).id for suggestion_id in request.POST.getlist('selected')]
+                # Check every selected id before merging anything.
+                selected = [view.suggestion_id(value) for value in request.POST.getlist('selected')]
                 success_count = 0
                 for suggestion_id in selected:
-                    # An earlier merge in this batch may have removed this suggestion with its company.
-                    suggestion = SuggestCompanyMerge.objects.filter(id=suggestion_id, community=view.community, status__isnull=True).select_related('source_company', 'destination_company').first()
+                    # Skip one already dealt with, perhaps by an earlier merge in this batch.
+                    suggestion = view.pending_suggestion(suggestion_id)
                     if suggestion is None:
                         continue
                     suggestion.accept(request.user)
                     success_count += 1
-                if len(selected) > 0:
-                    messages.success(request, "<b>%s</b> %s been merged" % (success_count, pluralize(success_count, "Company has", "Companies have")))
-                else:
+                if not selected:
                     messages.warning(request, "You haven't selected any merge suggestions")
+                elif success_count == 0:
+                    messages.warning(request, "Those suggestions have already been accepted or rejected")
+                else:
+                    messages.success(request, "<b>%s</b> %s been merged" % (success_count, pluralize(success_count, "Company has", "Companies have")))
 
             return redirect('company_merge_suggestions', community_id=community_id)
         return render(request, 'savannahv2/company_merge_suggestions.html', view.context)

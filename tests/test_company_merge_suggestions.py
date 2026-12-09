@@ -24,6 +24,8 @@ pytestmark = pytest.mark.django_db
 # Signing in, the menus and the suggestions themselves.
 QUERIES_FOR_THE_PAGE = 23
 
+ALREADY_DEALT_WITH = "already been accepted or rejected"
+
 
 def company(fixture, name, *domains, website=None, members=0):
     created = Company.objects.create(
@@ -654,9 +656,12 @@ def test_a_batch_skips_a_suggestion_an_earlier_merge_removed(acme, owner_client)
     assert "<b>1</b> Company has been merged" in response.content.decode()
 
 
-def test_a_batch_with_a_malformed_id_changes_nothing(acme, pending, owner_client):
+@pytest.mark.parametrize("malformed", ["abc", str(2**63)])
+def test_a_batch_with_a_malformed_id_changes_nothing(
+    acme, pending, owner_client, malformed
+):
     response = owner_client.post(
-        page(acme), {"accept": "1", "selected": [pending.id, "abc"]}
+        page(acme), {"accept": "1", "selected": [pending.id, malformed]}
     )
 
     assert response.status_code == 404
@@ -666,12 +671,47 @@ def test_a_batch_with_a_malformed_id_changes_nothing(acme, pending, owner_client
 def test_a_rejected_suggestion_cannot_be_accepted(acme, pending, owner_client):
     pending.reject(acme.owner)
 
-    response = owner_client.post(page(acme), {"accept": "1", "selected": [pending.id]})
+    response = owner_client.post(
+        page(acme), {"accept": "1", "selected": [pending.id]}, follow=True
+    )
 
-    assert response.status_code == 404
+    assert response.redirect_chain == [(page(acme), 302)]
+    assert ALREADY_DEALT_WITH in response.content.decode()
     pending.refresh_from_db()
     assert pending.status == Suggestion.REJECTED
     assert Company.objects.filter(id=pending.source_company_id).exists()
+
+
+def test_accepting_the_same_batch_twice_says_it_was_dealt_with(
+    acme, pending, owner_client
+):
+    form = {"accept": "1", "selected": [pending.id]}
+    owner_client.post(page(acme), form)
+
+    response = owner_client.post(page(acme), form, follow=True)
+
+    assert response.redirect_chain == [(page(acme), 302)]
+    assert ALREADY_DEALT_WITH in response.content.decode()
+    assert pending.destination_company.member_set.count() == 3
+
+
+def test_rejecting_a_suggestion_twice_says_it_was_dealt_with(
+    acme, pending, owner_client
+):
+    owner_client.post(page(acme), {"reject": pending.id})
+
+    response = owner_client.post(page(acme), {"reject": pending.id}, follow=True)
+
+    assert response.redirect_chain == [(page(acme), 302)]
+    assert ALREADY_DEALT_WITH in response.content.decode()
+    pending.refresh_from_db()
+    assert pending.status == Suggestion.REJECTED
+
+
+def test_rejecting_a_malformed_id_is_not_found(acme, pending, owner_client):
+    for malformed in ("abc", "", "-1", "0", str(2**63)):
+        assert owner_client.post(page(acme), {"reject": malformed}).status_code == 404
+    assert unchanged(pending)
 
 
 def test_accepting_nothing_says_so(acme, pending, owner_client):
