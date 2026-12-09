@@ -33,13 +33,17 @@ SLACKBOT_ID = "USLACKBOT"
 _APP_SUFFIX = "[bot]"
 
 # The users GitLab creates for project and group access tokens, such as
-# project_42_bot or project_42_bot_0123456789abcdef. GitHub does not allow
-# underscores in account names, so no GitHub user matches either.
-_GITLAB_TOKEN_BOT = re.compile(r"^(project|group)_\d+_bot(_[0-9a-f]+)?$")
+# project_42_bot, project_42_bot2 or project_42_bot_0123456789abcdef. GitHub does
+# not allow underscores in account names, so no GitHub user matches either.
+_GITLAB_TOKEN_BOT = re.compile(r"^(project|group)_\d+_bot\d*(_[0-9a-f]+)?$")
+
+# The services whose account names are checked with is_bot_login. Elsewhere a name
+# such as "Kim [bot]" is only a display name that anyone can choose.
+BOT_LOGIN_CONNECTORS = ("corm.plugins.github", "corm.plugins.gitlab")
 
 
 def is_bot_login(login):
-    """True if an account name can only belong to a bot."""
+    """True if a GitHub or GitLab account name can only belong to a bot."""
     if not login:
         return False
     login = login.strip().lower()
@@ -67,9 +71,7 @@ def parse_known_bots(text):
     """The names in a community's known bots list, one per line, in lower case."""
     if not text:
         return frozenset()
-    return frozenset(
-        line.strip().lower() for line in text.splitlines() if line.strip()
-    )
+    return frozenset(line.strip().lower() for line in text.splitlines() if line.strip())
 
 
 def is_known_bot(known_bots, *names):
@@ -79,12 +81,12 @@ def is_known_bot(known_bots, *names):
 
 def contact_is_bot(contact):
     """True if an identity already stored for a member shows it is a bot."""
-    if is_bot_login(contact.detail):
-        return True
-    origin_id = contact.origin_id or ""
-    return contact.source.connector == "corm.plugins.slack" and is_slackbot(
-        origin_id.rsplit("/", 1)[-1]
-    )
+    connector = contact.source.connector
+    if connector in BOT_LOGIN_CONNECTORS:
+        return is_bot_login(contact.detail)
+    if connector == "corm.plugins.slack":
+        return is_slackbot((contact.origin_id or "").rsplit("/", 1)[-1])
+    return False
 
 
 def can_mark_as_bot(member):
@@ -92,7 +94,7 @@ def can_mark_as_bot(member):
     return member.role == member.COMMUNITY and member.auto_update_role
 
 
-def apply_bot_role(member, save=True):
+def apply_bot_role(member):
     """Mark a member as a bot if detection may change their role.
 
     Returns True if the role changed.
@@ -100,6 +102,5 @@ def apply_bot_role(member, save=True):
     if not can_mark_as_bot(member):
         return False
     member.role = member.BOT
-    if save:
-        member.save(update_fields=["role"])
+    member.save(update_fields=["role"])
     return True

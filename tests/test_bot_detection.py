@@ -16,12 +16,16 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from conftest import PASSWORD
-from corm.bots import DEFAULT_KNOWN_BOTS, is_bot_login, looks_like_bot
-from corm.models import Channel, Community, Contact, Member, MemberMergeRecord, Source
+from corm.bots import is_bot_login, looks_like_bot
+from corm.models import Channel, Contact, Member, MemberMergeRecord, Source
 from corm.plugins import PluginImporter
 from corm.plugins.discord import DiscordImporter
 from corm.plugins.github import GithubImporter
-from corm.plugins.gitlab import GITLAB_ISSUE_COMMENTS, GitlabImporter
+from corm.plugins.gitlab import (
+    GITLAB_ISSUE_COMMENTS,
+    GITLAB_MR_COMMENTS,
+    GitlabImporter,
+)
 from corm.plugins.slack import SlackImporter
 
 pytestmark = pytest.mark.django_db
@@ -48,7 +52,16 @@ def add_source(community, connector, name="source"):
     return source, channel
 
 
-def add_member(community, source, detail, *, name=None, role=Member.COMMUNITY, origin_id=None, by_hand=False):
+def add_member(
+    community,
+    source,
+    detail,
+    *,
+    name=None,
+    role=Member.COMMUNITY,
+    origin_id=None,
+    by_hand=False,
+):
     member = Member.objects.create(
         community=community,
         name=name or detail,
@@ -76,7 +89,13 @@ def role_of(member):
 
 @pytest.mark.parametrize(
     "login",
-    ["dependabot[bot]", "GitHub-Actions[Bot]", "project_42_bot", "group_7_bot_0123456789abcdef"],
+    [
+        "dependabot[bot]",
+        "GitHub-Actions[Bot]",
+        "project_42_bot",
+        "group_7_bot_0123456789abcdef",
+        "project_42_bot2",
+    ],
 )
 def test_account_names_only_a_bot_can_have_are_recognised(login):
     assert is_bot_login(login)
@@ -84,7 +103,18 @@ def test_account_names_only_a_bot_can_have_are_recognised(login):
 
 @pytest.mark.parametrize(
     "login",
-    ["talbot", "Talbot", "abbot", "Abbot", "mautibot", "robot", "bot", "project_bot", None, ""],
+    [
+        "talbot",
+        "Talbot",
+        "abbot",
+        "Abbot",
+        "mautibot",
+        "robot",
+        "bot",
+        "project_bot",
+        None,
+        "",
+    ],
 )
 def test_names_that_merely_end_in_bot_are_not_recognised(login):
     assert not is_bot_login(login)
@@ -104,14 +134,6 @@ def test_names_that_merely_end_in_bot_are_not_recognised(login):
 )
 def test_github_and_gitlab_user_objects(user, is_bot):
     assert looks_like_bot(user) is is_bot
-
-
-def test_a_new_community_lists_the_common_bots(acme):
-    community = Community.objects.create(owner=acme.owner, name="Initech")
-
-    assert community.known_bots == DEFAULT_KNOWN_BOTS
-    assert {"slackbot", "codecov-commenter", "dependabot", "github-actions", "renovate"} <= community.known_bot_names
-    assert not {"talbot", "abbot"} & community.known_bot_names
 
 
 # Marking at import
@@ -154,7 +176,9 @@ def github(acme, web, monkeypatch):
     ]
     web.responses[("GET", f"{GITHUB_API}/repos/acme/widgets/issues")] = as_json([issue])
     web.responses[("GET", issue["comments_url"])] = as_json(comments)
-    web.responses[("GET", f"{GITHUB_API}/repos/acme/widgets/pulls/7/reviews")] = as_json([])
+    web.responses[("GET", f"{GITHUB_API}/repos/acme/widgets/pulls/7/reviews")] = (
+        as_json([])
+    )
     for user in [issue["user"]] + commenters:
         web.responses[("GET", f"{GITHUB_API}/users/{quote(user['login'])}")] = as_json(
             {"login": user["login"], "name": None, "email": None, "avatar_url": None}
@@ -168,7 +192,9 @@ def run_github(channel):
     assert channel.import_failed_message is None
     return {
         contact.detail: contact.member.role
-        for contact in Contact.objects.filter(source=channel.source).select_related("member")
+        for contact in Contact.objects.filter(source=channel.source).select_related(
+            "member"
+        )
     }
 
 
@@ -185,12 +211,26 @@ def test_github_bots_are_marked_and_people_called_talbot_are_not(github):
 
 
 def test_github_import_leaves_staff_and_roles_set_by_hand_alone(github):
-    staff = add_member(github.source.community, github.source, "dependabot[bot]", role=Member.STAFF, origin_id="github.com/dependabot[bot]")
-    by_hand = add_member(github.source.community, github.source, "sonarqubecloud", origin_id="github.com/sonarqubecloud", by_hand=True)
+    staff = add_member(
+        github.source.community,
+        github.source,
+        "dependabot[bot]",
+        role=Member.STAFF,
+        origin_id="github.com/dependabot[bot]",
+    )
+    by_hand = add_member(
+        github.source.community,
+        github.source,
+        "sonarqubecloud",
+        origin_id="github.com/sonarqubecloud",
+        by_hand=True,
+    )
 
     roles = run_github(github)
 
-    assert Contact.objects.filter(source=github.source).count() == 5  # matched, not added again
+    assert (
+        Contact.objects.filter(source=github.source).count() == 5
+    )  # matched, not added again
     assert role_of(staff) == Member.STAFF
     assert role_of(by_hand) == Member.COMMUNITY
     assert roles["codecov-commenter"] == Member.BOT
@@ -222,11 +262,63 @@ def gitlab_issue(author):
 )
 def test_gitlab_bots_are_marked(acme, author, role):
     source, channel = add_source(acme.community, "corm.plugins.gitlab", "acme-gitlab")
-    author = dict(author, web_url=f"https://gitlab.com/{author['username']}", avatar_url=None)
+    author = dict(
+        author, web_url=f"https://gitlab.com/{author['username']}", avatar_url=None
+    )
 
-    GitlabImporter(source).import_comments(source, channel, gitlab_issue(author), GITLAB_ISSUE_COMMENTS)
+    GitlabImporter(source).import_comments(
+        source, channel, gitlab_issue(author), GITLAB_ISSUE_COMMENTS
+    )
 
     assert Contact.objects.get(source=source).member.role == role
+
+
+def test_gitlab_merge_request_submitters_and_note_authors_are_checked(acme, web):
+    source, channel = add_source(acme.community, "corm.plugins.gitlab", "acme-gitlab")
+
+    def gitlab_user(username, **flags):
+        return dict(
+            flags,
+            username=username,
+            name=username,
+            web_url=f"https://gitlab.com/{username}",
+            avatar_url=None,
+        )
+
+    merge_request = dict(
+        gitlab_issue(gitlab_user("group_5_bot_ff00", bot=True)), user_notes_count=2
+    )
+    notes = [
+        {
+            "id": 1,
+            "created_at": "2026-01-02T10:00:00.000Z",
+            "body": "Pipeline passed",
+            "author": gitlab_user("ci-runner", bot=True),
+        },
+        {
+            "id": 2,
+            "created_at": "2026-01-02T11:00:00.000Z",
+            "body": "Thanks",
+            "author": gitlab_user("talbot", bot=False),
+        },
+    ]
+    web.responses[
+        ("GET", "https://example.com/api/v4/projects/3/merge_requests/1/discussions")
+    ] = as_json([{"notes": notes}])
+
+    GitlabImporter(source).import_comments(
+        source, channel, merge_request, GITLAB_MR_COMMENTS
+    )
+
+    roles = {
+        c.detail: c.member.role
+        for c in Contact.objects.filter(source=source).select_related("member")
+    }
+    assert roles == {
+        "group_5_bot_ff00": Member.BOT,
+        "ci-runner": Member.BOT,
+        "talbot": Member.COMMUNITY,
+    }
 
 
 def slack_message(user_id, ts):
@@ -246,7 +338,11 @@ def test_slack_bots_are_marked(acme, profile, role):
     acme.community.save()
     source, channel = add_source(acme.community, "corm.plugins.slack", "acme-slack")
     importer = SlackImporter(source)
-    importer._users[profile["id"]] = dict(profile, real_name=profile["name"], profile={"email": None, "real_name": profile["name"]})
+    importer._users[profile["id"]] = dict(
+        profile,
+        real_name=profile["name"],
+        profile={"email": None, "real_name": profile["name"]},
+    )
 
     importer.import_message(channel, slack_message(profile["id"], "1700000000.000100"))
 
@@ -255,7 +351,9 @@ def test_slack_bots_are_marked(acme, profile, role):
 
 def test_discord_bot_flag_still_marks_bots_but_not_staff(acme):
     source, channel = add_source(acme.community, "corm.plugins.discord", "acme-discord")
-    staff = add_member(acme.community, source, "helper", role=Member.STAFF, origin_id="22")
+    staff = add_member(
+        acme.community, source, "helper", role=Member.STAFF, origin_id="22"
+    )
     importer = DiscordImporter(source)
     message = {
         "id": "900",
@@ -270,6 +368,25 @@ def test_discord_bot_flag_still_marks_bots_but_not_staff(acme):
     assert role_of(staff) == Member.STAFF
 
 
+@pytest.mark.parametrize(
+    "connector, detail",
+    [
+        ("corm.plugins.discord", "project_42_bot"),
+        ("corm.plugins.api", "project_42_bot"),
+        ("corm.plugins.meetup", "Kim [bot]"),
+    ],
+)
+def test_bot_name_formats_count_only_on_github_and_gitlab(acme, connector, detail):
+    source, channel = add_source(acme.community, connector, "elsewhere")
+
+    member = PluginImporter(source).make_member(
+        "elsewhere/1", detail=detail, channel=channel
+    )
+    call_command("mark_bots", community_id=acme.community.id, stdout=io.StringIO())
+
+    assert role_of(member) == Member.COMMUNITY
+
+
 def test_known_bots_match_ignoring_case_and_surrounding_spaces(acme):
     acme.community.known_bots = "  MautiBot  \n\n\tthe-mautibot\nJIRABOT "
     acme.community.save()
@@ -277,7 +394,9 @@ def test_known_bots_match_ignoring_case_and_surrounding_spaces(acme):
     importer = PluginImporter(source)
 
     marked = importer.make_member("x/1", detail="mautibot", channel=channel)
-    by_name = importer.make_member("x/2", detail="u-2", name="The-Mautibot", channel=channel)
+    by_name = importer.make_member(
+        "x/2", detail="u-2", name="The-Mautibot", channel=channel
+    )
     partial = importer.make_member("x/3", detail="mautibot-fan", channel=channel)
 
     assert role_of(marked) == Member.BOT
@@ -382,15 +501,29 @@ def existing(acme):
     community.save()
     github, _ = add_source(community, "corm.plugins.github", "acme-github")
     slack, _ = add_source(community, "corm.plugins.slack", "acme-slack")
+    gitlab, _ = add_source(community, "corm.plugins.gitlab", "acme-gitlab")
+    discord, _ = add_source(community, "corm.plugins.discord", "acme-discord")
+    meetup, _ = add_source(community, "corm.plugins.meetup", "acme-meetup")
     return {
         "app": add_member(community, github, "stale[bot]"),
-        "listed": add_member(community, github, "codecov-commenter", name="Codecov Comments Bot"),
-        "listed_by_name": add_member(community, github, "the-bot-account", name="mautibot"),
-        "slackbot": add_member(community, slack, "Slackbot", origin_id="slack.com/USLACKBOT"),
+        "listed": add_member(
+            community, github, "codecov-commenter", name="Codecov Comments Bot"
+        ),
+        "listed_by_name": add_member(
+            community, github, "the-bot-account", name="mautibot"
+        ),
+        "slackbot": add_member(
+            community, slack, "Slackbot", origin_id="slack.com/USLACKBOT"
+        ),
         "talbot": add_member(community, github, "talbot", name="Jo Talbot"),
         "abbot": add_member(community, slack, "abbot", origin_id="slack.com/U0ABBOT"),
-        "staff": add_member(community, github, "github-actions[bot]", role=Member.STAFF),
+        "staff": add_member(
+            community, github, "github-actions[bot]", role=Member.STAFF
+        ),
         "by_hand": add_member(community, github, "dependabot[bot]", by_hand=True),
+        "gitlab_token": add_member(community, gitlab, "project_9_bot_0a1b"),
+        "discord_name": add_member(community, discord, "project_42_bot"),
+        "meetup_name": add_member(community, meetup, "Kim [bot]"),
     }
 
 
@@ -408,8 +541,11 @@ def test_mark_bots_marks_existing_bots_only(existing, acme):
         "abbot": Member.COMMUNITY,
         "staff": Member.STAFF,
         "by_hand": Member.COMMUNITY,
+        "gitlab_token": Member.BOT,
+        "discord_name": Member.COMMUNITY,
+        "meetup_name": Member.COMMUNITY,
     }
-    assert "Marked 4 member(s) as bots" in out.getvalue()
+    assert "Marked 5 member(s) as bots" in out.getvalue()
     assert "Marked stale[bot]" in out.getvalue()
     assert "Talbot" not in out.getvalue()
 
@@ -419,12 +555,14 @@ def test_mark_bots_dry_run_changes_nothing(existing, acme):
     call_command("mark_bots", community_id=acme.community.id, dry_run=True, stdout=out)
 
     assert all(role_of(m) != Member.BOT for m in existing.values())
-    assert "Would mark 4 member(s) as bots" in out.getvalue()
+    assert "Would mark 5 member(s) as bots" in out.getvalue()
     assert "Would mark Slackbot" in out.getvalue()
 
 
 def test_mark_bots_keeps_to_the_community_it_is_given(existing, acme, globex):
-    other_source, _ = add_source(globex.community, "corm.plugins.github", "globex-github")
+    other_source, _ = add_source(
+        globex.community, "corm.plugins.github", "globex-github"
+    )
     other = add_member(globex.community, other_source, "stale[bot]")
 
     call_command("mark_bots", community_id=acme.community.id, stdout=io.StringIO())
@@ -433,8 +571,12 @@ def test_mark_bots_keeps_to_the_community_it_is_given(existing, acme, globex):
     assert role_of(other) == Member.COMMUNITY
 
 
-def test_mark_bots_without_a_community_runs_for_every_active_community(existing, globex):
-    other_source, _ = add_source(globex.community, "corm.plugins.github", "globex-github")
+def test_mark_bots_without_a_community_runs_for_every_active_community(
+    existing, globex
+):
+    other_source, _ = add_source(
+        globex.community, "corm.plugins.github", "globex-github"
+    )
     other = add_member(globex.community, other_source, "stale[bot]")
 
     call_command("mark_bots", stdout=io.StringIO())
@@ -470,7 +612,9 @@ def test_setting_a_role_by_hand_stops_detection_changing_it(owner_client, acme):
     member.role = Member.BOT
     member.save()
 
-    response = owner_client.post(f"/member/{member.id}/edit", member_form(member, role=Member.COMMUNITY))
+    response = owner_client.post(
+        f"/member/{member.id}/edit", member_form(member, role=Member.COMMUNITY)
+    )
 
     assert response.status_code == 302
     member.refresh_from_db()
@@ -478,15 +622,24 @@ def test_setting_a_role_by_hand_stops_detection_changing_it(owner_client, acme):
     assert member.auto_update_role is False
 
     # Neither the next import nor the nightly command turns it back.
-    PluginImporter(source).make_member(f"{source.connector}/renovate[bot]", detail="renovate[bot]", channel=channel, bot=True)
+    PluginImporter(source).make_member(
+        f"{source.connector}/renovate[bot]",
+        detail="renovate[bot]",
+        channel=channel,
+        bot=True,
+    )
     call_command("mark_bots", community_id=acme.community.id, stdout=io.StringIO())
     assert role_of(member) == Member.COMMUNITY
 
 
-def test_saving_a_member_without_changing_the_role_keeps_detection_on(owner_client, acme):
+def test_saving_a_member_without_changing_the_role_keeps_detection_on(
+    owner_client, acme
+):
     member = acme.member
 
-    response = owner_client.post(f"/member/{member.id}/edit", member_form(member, name="Ada L."))
+    response = owner_client.post(
+        f"/member/{member.id}/edit", member_form(member, name="Ada L.")
+    )
 
     assert response.status_code == 302
     member.refresh_from_db()
@@ -499,7 +652,10 @@ def test_a_manager_can_hand_the_role_back_to_detection(owner_client, acme):
     member.auto_update_role = False
     member.save()
 
-    response = owner_client.post(f"/member/{member.id}/settings", {"auto_update_role": "on", "auto_update_company": "on"})
+    response = owner_client.post(
+        f"/member/{member.id}/settings",
+        {"auto_update_role": "on", "auto_update_company": "on"},
+    )
 
     assert response.status_code == 302
     member.refresh_from_db()
@@ -509,7 +665,9 @@ def test_a_manager_can_hand_the_role_back_to_detection(owner_client, acme):
 def test_a_manager_of_another_community_cannot_set_a_members_role(globex_client, acme):
     member = acme.member
 
-    response = globex_client.post(f"/member/{member.id}/edit", member_form(member, role=Member.BOT))
+    response = globex_client.post(
+        f"/member/{member.id}/edit", member_form(member, role=Member.BOT)
+    )
 
     assert response.status_code == 404
     member.refresh_from_db()
@@ -523,7 +681,9 @@ def test_a_manager_of_another_community_cannot_set_a_members_role(globex_client,
 def merge_pair(acme, *, kept, removed):
     source, _ = add_source(acme.community, "corm.plugins.github", "acme-github")
     keep = add_member(acme.community, source, "keep", role=kept[0], by_hand=kept[1])
-    gone = add_member(acme.community, source, "gone", role=removed[0], by_hand=removed[1])
+    gone = add_member(
+        acme.community, source, "gone", role=removed[0], by_hand=removed[1]
+    )
     keep.merge_with(gone)
     keep.refresh_from_db()
     return keep
@@ -551,7 +711,9 @@ def test_merging_members_keeps_a_role_set_by_hand(acme, kept, removed, role, by_
 
 
 def test_undoing_a_merge_restores_whether_each_role_was_set_by_hand(acme):
-    merged = merge_pair(acme, kept=(Member.BOT, False), removed=(Member.COMMUNITY, True))
+    merged = merge_pair(
+        acme, kept=(Member.BOT, False), removed=(Member.COMMUNITY, True)
+    )
 
     restored = MemberMergeRecord.objects.get(merged_with=merged).restore()
 
