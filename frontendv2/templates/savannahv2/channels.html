@@ -116,7 +116,8 @@
                 <input type="hidden" name="search_channels" value="{{view.search_channels|default:''}}">
                 <div class="d-flex flex-wrap align-items-center px-3 py-2 border-bottom" role="group" aria-label="Add several channels">
                   <button class="btn btn-success btn-sm mr-2 my-1" type="submit" name="track_selected" value="1">Add selected</button>
-                  <button class="btn btn-outline-success btn-sm my-1" type="submit" name="track_all" value="1">{% if view.search_channels %}Add all matching &ldquo;{{view.search_channels}}&rdquo;{% else %}Add all{% endif %} ({{view.available_channels|length}})</button>
+                  <button class="btn btn-outline-success btn-sm my-1" type="submit" name="track_all" value="1">{% if view.search_channels %}Add all matching &ldquo;{{view.search_channels}}&rdquo;{% else %}Add all{% endif %} ({{view.available_public_count}})</button>
+                  {% with private_count=view.available_private_count %}{% if private_count %}<small class="text-muted ml-2 my-1"><i class="fas fa-lock" aria-hidden="true"></i> {{private_count}} private not included</small>{% endif %}{% endwith %}
                 </div>
                 {% endif %}
                 <table class="table">

@@ -84,6 +84,11 @@ class BasePlugin:
         return []
         
     def get_channel_add_warning(self, channel):
+        """A warning to show when the channel is added to the tracker, or None.
+
+        The page shows it as HTML, so it must be trusted, static markup. If it ever
+        includes channel data, such as the name, build it with format_html.
+        """
         return None
 
 class PluginImporter:
