@@ -604,6 +604,29 @@ def test_mark_bots_marks_existing_bots_only(existing, acme):
     assert "Talbot" not in out.getvalue()
 
 
+def test_mark_bots_with_an_empty_known_bots_list_still_marks_app_accounts(acme):
+    acme.community.known_bots = ""
+    acme.community.save()
+    source, _ = add_source(acme.community, "corm.plugins.github", "acme-github")
+    app = add_member(acme.community, source, "stale[bot]")
+    out = io.StringIO()
+
+    call_command("mark_bots", community_id=acme.community.id, stdout=out)
+
+    assert role_of(app) == Member.BOT
+    assert "Marked 1 member(s) as bots" in out.getvalue()
+
+
+@pytest.mark.parametrize("detail", ["Stale[BOT]", "Project_9_Bot_0A1B"])
+def test_mark_bots_ignores_case_in_account_names(acme, detail):
+    source, _ = add_source(acme.community, "corm.plugins.github", "acme-github")
+    member = add_member(acme.community, source, detail)
+
+    call_command("mark_bots", community_id=acme.community.id, stdout=io.StringIO())
+
+    assert role_of(member) == Member.BOT
+
+
 def test_mark_bots_dry_run_changes_nothing(existing, acme):
     out = io.StringIO()
     call_command("mark_bots", community_id=acme.community.id, dry_run=True, stdout=out)
