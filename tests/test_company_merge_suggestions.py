@@ -397,11 +397,85 @@ def test_accepting_keeps_the_merged_company_s_staff_flag_and_tag(acme):
         community=acme.community, source_company=merged, destination_company=kept
     )
 
+    kept_member = kept.member_set.get()
+
     suggestion.accept(acme.owner)
 
     kept.refresh_from_db()
     assert kept.is_staff
     assert kept.tag == merged.tag
+    assert merged.tag in kept_member.tags.all()
+
+
+def merge_suggestion(fixture, source, destination):
+    return SuggestCompanyMerge.objects.create(
+        community=fixture.community,
+        source_company=source,
+        destination_company=destination,
+    )
+
+
+def test_merging_in_a_staff_company_makes_members_staff_unless_set_by_hand(acme):
+    kept = company(acme, "Initech", members=3)
+    automatic, by_hand, bot = kept.member_set.order_by("id")
+    by_hand.auto_update_role = False
+    by_hand.save()
+    bot.role = Member.BOT
+    bot.save()
+    merged = company(acme, "initech", members=1)
+    moved = merged.member_set.get()
+    merged.is_staff = True
+    merged.save()
+
+    merge_suggestion(acme, merged, kept).accept(acme.owner)
+
+    roles = dict(Member.objects.filter(company=kept).values_list("id", "role"))
+    assert roles == {
+        automatic.id: Member.STAFF,
+        by_hand.id: Member.COMMUNITY,
+        bot.id: Member.BOT,
+        moved.id: Member.STAFF,
+    }
+
+
+def test_members_merged_into_a_tagged_company_get_its_tag(acme):
+    kept = company(acme, "Initech", members=1)
+    kept.tag = Tag.objects.create(community=acme.community, name="kept", color="00ff00")
+    kept.save()
+    merged = company(acme, "initech", members=2)
+    moved = list(merged.member_set.all())
+
+    merge_suggestion(acme, merged, kept).accept(acme.owner)
+
+    for member in moved:
+        assert kept.tag in member.tags.all()
+
+
+def test_a_merge_that_fails_changes_nothing(acme, monkeypatch):
+    kept = company(acme, "Initech", members=1)
+    kept_member = kept.member_set.get()
+    merged = company(acme, "initech", members=1)
+    merged.is_staff = True
+    merged.tag = Tag.objects.create(
+        community=acme.community, name="merged", color="ff0000"
+    )
+    merged.save()
+    suggestion = merge_suggestion(acme, merged, kept)
+
+    def fail(self, other):
+        raise RuntimeError("merge failed")
+
+    monkeypatch.setattr(Company, "merge_with", fail)
+    with pytest.raises(RuntimeError):
+        suggestion.accept(acme.owner)
+
+    kept.refresh_from_db()
+    kept_member.refresh_from_db()
+    assert not kept.is_staff
+    assert kept.tag is None
+    assert kept_member.role == Member.COMMUNITY
+    assert not kept_member.tags.filter(id=merged.tag_id).exists()
+    assert Company.objects.filter(id=merged.id).exists()
 
 
 def test_accepting_keeps_the_kept_company_s_own_tag(acme):

@@ -1670,13 +1670,21 @@ class SuggestCompanyMerge(Suggestion):
         # Merging deletes the source company, and this suggestion with it.
         source, destination = self.source_company, self.destination_company
         destination.is_staff |= source.is_staff
-        if destination.tag is None and source.tag is not None:
-            # The source's members already have its tag; give it to the destination's too.
-            for member in destination.member_set.all():
-                member.tags.add(source.tag)
+        if destination.tag is None:
             destination.tag = source.tag
-        destination.save()
+        destination.save(update_fields=["is_staff", "tag"])
         destination.merge_with(source)
+
+        # Bring every member of the kept company, old and new, into step with it.
+        members = Member.objects.filter(company=destination)
+        if destination.is_staff:
+            members.filter(role=Member.COMMUNITY, auto_update_role=True).update(role=Member.STAFF)
+        if destination.tag is not None:
+            MemberTag = Member.tags.through
+            MemberTag.objects.bulk_create(
+                [MemberTag(member_id=member_id, tag_id=destination.tag_id) for member_id in members.values_list("id", flat=True)],
+                ignore_conflicts=True,
+            )
         return False
 
 def pluralize(count, singular, plural=None):
