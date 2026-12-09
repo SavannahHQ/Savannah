@@ -476,6 +476,51 @@ def test_a_manager_of_another_community_cannot_edit_the_list(globex_client, acme
     assert acme.community.known_bots == before
 
 
+@pytest.mark.parametrize(
+    "known_bots, error",
+    [
+        ("x" * 10001, "at most 10,000 characters"),
+        ("\n".join(f"bot-{n}" for n in range(501)), "at most 500 names"),
+    ],
+    ids=["characters", "names"],
+)
+def test_the_list_has_a_size_limit(owner_client, acme, known_bots, error):
+    before = acme.community.known_bots
+
+    response = owner_client.post(
+        f"/community/{acme.community.id}/change",
+        edit_community_form(acme.community, known_bots=known_bots),
+    )
+
+    assert response.status_code == 200
+    assert error in response.content.decode()
+    acme.community.refresh_from_db()
+    assert acme.community.known_bots == before
+
+
+def test_a_list_at_the_limit_is_saved(owner_client, acme):
+    known_bots = "\n".join(f"bot-{n}" for n in range(500))
+
+    response = owner_client.post(
+        f"/community/{acme.community.id}/change",
+        edit_community_form(acme.community, known_bots=known_bots),
+    )
+
+    assert response.status_code == 302
+    acme.community.refresh_from_db()
+    assert len(acme.community.known_bot_names) == 500
+
+
+def test_the_settings_page_escapes_the_list(owner_client, acme):
+    acme.community.known_bots = "<script>alert(1)</script>\nslackbot"
+    acme.community.save()
+
+    page = owner_client.get(f"/community/{acme.community.id}/settings").content.decode()
+
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;<br>slackbot" in page
+    assert "<script>alert(1)" not in page
+
+
 def test_signed_out_visitors_cannot_edit_the_list(client, acme):
     before = acme.community.known_bots
 

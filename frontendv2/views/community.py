@@ -15,6 +15,7 @@ from crispy_forms.layout import Layout, Div, HTML
 
 from simple_ga import api as ga
 from corm.models import *
+from corm.bots import parse_known_bots
 from corm.connectors import ConnectionManager
 
 from frontendv2.views import SavannahView
@@ -452,6 +453,17 @@ class CommunityForm(forms.ModelForm):
         model = Community
         fields = '__all__'
         exclude = ['owner', 'managers', 'status']
+
+    KNOWN_BOTS_MAX_CHARACTERS = 10000
+    KNOWN_BOTS_MAX_NAMES = 500
+
+    def clean_known_bots(self):
+        known_bots = self.cleaned_data['known_bots']
+        if len(known_bots) > self.KNOWN_BOTS_MAX_CHARACTERS:
+            raise forms.ValidationError("Please keep the list of known bots to at most 10,000 characters.")
+        if len(parse_known_bots(known_bots)) > self.KNOWN_BOTS_MAX_NAMES:
+            raise forms.ValidationError("Please list at most 500 names of known bots.")
+        return known_bots
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
