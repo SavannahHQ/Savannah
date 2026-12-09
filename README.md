@@ -92,14 +92,14 @@ To auto-tag conversations & contributions, run:
 Members with the Bot role are left out of reports and suggestions. Savannah marks a member as a Bot when it is sure the account is one:
 
 - the service says so: GitHub's `type` of `Bot`, GitLab's `bot` flag, Slack's `is_bot` and Discord's `bot` flag;
-- the account name can only belong to a bot: GitHub app accounts ending in `[bot]`, such as `dependabot[bot]`, GitLab's access token users, such as `project_42_bot_…`, and Slack's own Slackbot (user `USLACKBOT`);
+- the account name can only belong to a bot: on GitHub and GitLab, app accounts ending in `[bot]`, such as `dependabot[bot]`, and GitLab's access token users, such as `project_42_bot_…`; on Slack, its own Slackbot (user `USLACKBOT`);
 - one of the member's identities, or the member's name, is in the community's **Known bots** list.
 
 A name that merely ends in "bot" is not enough, because people are called Talbot and Abbot. Add bots that Savannah cannot recognise, such as a project's own bot account, to the list.
 
-The Known bots list is on the community's Edit page, one account name per line. Names match in full, ignoring case and spaces around them. New communities start with `codecov-commenter`, `dependabot`, `github-actions`, `renovate` and `slackbot`.
+The Known bots list is on the community's Edit page, one account name per line, up to 500 names. Names match in full, ignoring case and spaces around them. New communities start with `codecov-commenter`, `dependabot`, `github-actions`, `renovate` and `slackbot`.
 
-Detection only turns Community members into Bots. It never changes Staff members, and it never changes a role a manager has set by hand on the member's Edit page. That turns off **Auto Update Role** in the member's settings; turn it back on to let Savannah manage the role again. When two members are merged, a role set by hand on either of them is kept.
+Detection only turns Community members into Bots. It never changes Staff members, and it never changes a role a manager has set by hand on the member's Edit page. That turns off **Auto Update Role** in the member's settings, which also stops a staff company changing the role; turn it back on to let Savannah manage the role again. When two members are merged, a role set by hand on either of them is kept.
 
 Members imported before their account was recognised, or before a name was added to the list, are marked by:
 
