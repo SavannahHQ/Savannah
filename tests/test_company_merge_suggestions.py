@@ -60,6 +60,9 @@ def suggested_between(first, second):
         ("www.Acquia.com", "acquia"),
         ("example.co.uk", "example"),
         ("Drop-Solid", "dropsolid"),
+        ("Acme Holdings Ltd Inc", "acmeholdings"),
+        ("Limited Brands", "limitedbrands"),
+        ("SAS Institute", "sasinstitute"),
         ("IBM", None),
         ("AB Ltd", None),
         ("Inc", None),
@@ -280,6 +283,18 @@ def test_one_name_containing_another_is_not_a_match(acme):
     assert not SuggestCompanyMerge.objects.filter(destination_company=labs).exists()
     assert not SuggestCompanyMerge.objects.filter(source_company=marketing).exists()
     assert not SuggestCompanyMerge.objects.filter(destination_company=marketing).exists()
+
+
+def test_a_legal_suffix_is_only_dropped_from_the_end_of_a_name(acme):
+    limited = company(acme, "Limited Brands")
+    brands = company(acme, "Brands")
+    sas = company(acme, "SAS Institute")
+    institute = company(acme, "Institute")
+
+    suggest(acme)
+
+    assert not suggested_between(limited, brands).exists()
+    assert not suggested_between(sas, institute).exists()
 
 
 def test_short_names_are_never_matched(acme):

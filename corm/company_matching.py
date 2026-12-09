@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 
-# Dropped from names when they appear as a whole word.
+# Dropped from the end of names when they appear as whole words.
 LEGAL_SUFFIXES = frozenset((
     "inc", "ltd", "llc", "gmbh", "ag", "sa", "srl", "bv", "limited", "corp",
     "corporation", "plc", "sas", "sarl", "oy", "ab",
@@ -116,7 +116,7 @@ def _key(words):
 
 
 def name_words(name):
-    """The words of a company name, folded, without punctuation or legal suffixes.
+    """The words of a company name, folded, without punctuation or trailing legal suffixes.
 
     A name that is a domain ("www.acquia.com", see _is_domain_name) loses its
     "www." and its top-level domain first.
@@ -127,7 +127,10 @@ def name_words(name):
     else:
         # Dots and apostrophes join letters ("S.A.", "O'Neil") rather than split words.
         words = _WORD.findall(re.sub(r"[.'’]", "", folded))
-    return [word for word in words if word not in LEGAL_SUFFIXES]
+    # Only from the end, so "Limited Brands" keeps its first word.
+    while words and words[-1] in LEGAL_SUFFIXES:
+        words.pop()
+    return words
 
 
 def normalise_name(name):
