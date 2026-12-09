@@ -10,9 +10,13 @@ from django.urls import reverse
 from notifications.models import Notification
 
 from corm.company_matching import domain_stem, name_keys, normalise_name
+from frontendv2.views.suggestions import CompanyMergeSuggestions
 from corm.models import Company, CompanyDomains, Member, Suggestion, SuggestCompanyMerge, Tag
 
 pytestmark = pytest.mark.django_db
+
+# Signing in, the menus and the suggestions themselves.
+QUERIES_FOR_THE_PAGE = 23
 
 
 def company(fixture, name, *domains, website=None, members=0):
@@ -515,6 +519,39 @@ def test_managers_see_both_sides_of_each_suggestion(acme, pending, client):
         assert members in content
         assert domain in content
     assert pending.reason in content
+
+
+def make_suggestions(fixture, count):
+    for number in range(count):
+        SuggestCompanyMerge.objects.create(
+            community=fixture.community,
+            source_company=company(fixture, f"Initech {number}", f"initech{number}.org", members=1),
+            destination_company=company(fixture, f"Initech {number} Group", members=2),
+            reason=f"Suggestion {number}",
+        )
+
+
+@pytest.mark.parametrize("count", [1, 10])
+def test_the_page_takes_the_same_queries_however_many_suggestions(
+    acme, owner_client, django_assert_max_num_queries, count
+):
+    make_suggestions(acme, count)
+
+    with django_assert_max_num_queries(QUERIES_FOR_THE_PAGE):
+        response = owner_client.get(page(acme))
+
+    assert response.content.decode().count('name="selected"') == count
+
+
+def test_the_page_shows_only_the_newest_suggestions(acme, owner_client, monkeypatch):
+    monkeypatch.setattr(CompanyMergeSuggestions, "MAX_SHOWN", 2)
+    make_suggestions(acme, 3)
+
+    content = owner_client.get(page(acme)).content.decode()
+
+    assert content.count('name="selected"') == 2
+    assert "Suggestion 2" in content and "Suggestion 0" not in content
+    assert "Showing the newest <b>2</b> of <b>3</b> suggestions" in content
 
 
 def test_a_get_never_changes_anything(acme, pending, owner_client):

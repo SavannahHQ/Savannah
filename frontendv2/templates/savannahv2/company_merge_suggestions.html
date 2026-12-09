@@ -58,6 +58,9 @@
                 </tbody>
                 </table>
                 </div>
+                {% if view.suggestion_count > view.all_suggestions|length %}
+                <div class="card-footer">Showing the newest <b>{{view.all_suggestions|length}}</b> of <b>{{view.suggestion_count}}</b> suggestions. Accept or reject some to see the rest.</div>
+                {% endif %}
                 </form>
               </div>
 

@@ -4,7 +4,9 @@ import datetime
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import Http404
 from django.contrib.auth.decorators import login_required
-from django.db.models import F, Q, Count, Max
+from django.db.models import F, Q, Count, Max, IntegerField, OuterRef, Subquery
+from django.db.models.functions import Coalesce
+from django.utils.functional import cached_property
 from django.contrib import messages
 
 from corm.models import *
@@ -127,21 +129,38 @@ class CompanyCreationSuggestions(SavannahView):
             return redirect('company_suggestions', community_id=community_id)
         return render(request, 'savannahv2/company_suggestions.html', view.context)
 
+def _member_count(company_field):
+    """The number of members of the company in company_field, as a subquery."""
+    members = Member.objects.filter(company=OuterRef(company_field)).order_by().values('company')
+    return Coalesce(Subquery(members.annotate(count=Count('id')).values('count'), output_field=IntegerField()), 0)
+
+
 class CompanyMergeSuggestions(SavannahView):
+    # The page lists only the newest suggestions, so it stays quick to load.
+    MAX_SHOWN = 100
+
     def __init__(self, request, community_id):
         super().__init__(request, community_id)
         self.active_tab = "companies"
 
     @property
+    def pending_suggestions(self):
+        return SuggestCompanyMerge.objects.filter(community=self.community, status__isnull=True)
+
+    @cached_property
+    def suggestion_count(self):
+        return self.pending_suggestions.count()
+
+    @cached_property
     def all_suggestions(self):
-        suggestions = SuggestCompanyMerge.objects.filter(community=self.community, status__isnull=True)
-        suggestions = suggestions.select_related('source_company', 'destination_company')
+        """The newest MAX_SHOWN pending suggestions, with each side's member count."""
+        suggestions = self.pending_suggestions.select_related('source_company', 'destination_company')
         suggestions = suggestions.prefetch_related('source_company__domains', 'destination_company__domains')
         suggestions = suggestions.annotate(
-            source_member_count=Count('source_company__member', distinct=True),
-            destination_member_count=Count('destination_company__member', distinct=True),
+            source_member_count=_member_count('source_company'),
+            destination_member_count=_member_count('destination_company'),
         )
-        return suggestions.order_by("-created_at")
+        return list(suggestions.order_by("-created_at", "-id")[:self.MAX_SHOWN])
 
     def pending_suggestion(self, suggestion_id):
         """A pending suggestion of this community, or 404."""
