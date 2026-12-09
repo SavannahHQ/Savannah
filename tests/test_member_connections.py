@@ -8,7 +8,7 @@ pytestmark = pytest.mark.django_db
 
 
 def test_an_older_conversation_moves_the_first_connection_back(acme):
-    """Importing newest first, then going back, still dates a connection from when it began."""
+    """Imported newest first, a connection is still dated from when it began."""
     community = acme.community
     now = datetime.datetime.utcnow()
     ada = Member.objects.create(community=community, name="Ada", first_seen=now)
