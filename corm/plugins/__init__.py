@@ -494,21 +494,26 @@ class PluginImporter:
             # where this one did.
             previous_last_import = channel.last_import
             import_started = datetime.datetime.utcnow()
+            # Only the fields this method changes are saved, so that edits made in the
+            # app while a long import runs (turning the channel off, tagging it) stay.
+            import_fields = ['first_import', 'last_import', 'oldest_import', 'import_failed_attempts', 'import_failed_message']
             try:
                 if channel.first_import is None:
-                    channel.first_import = datetime.datetime.utcnow()
+                    channel.first_import = import_started
                     first_import = True
-                    channel.save()
+                    channel.save(update_fields=['first_import'])
 
                 if channel.last_import and not self.full_import:
                     from_date = channel.last_import
                 else:
                     from_date = datetime.datetime.utcnow() - datetime.timedelta(days=settings.MAX_IMPORT_HISTORY_DAYS)
-                    # Because we're going a full import, set the last_imported to now to avoid the next run
-                    # also trying to do a full import if this one hasn't finished yet.
                     full_import = True
-                    channel.last_import = import_started
-                    channel.save()
+                    if channel.last_import is None:
+                        # Mark a first import as started, so that the next run does not
+                        # also start one. A backfill leaves last_import alone, so that
+                        # stopping it part way loses nothing.
+                        channel.last_import = import_started
+                        channel.save(update_fields=['last_import'])
                 if self.verbosity >= 2:
                     print("From %s since %s" % (channel.name, from_date))
 
@@ -531,7 +536,7 @@ class PluginImporter:
                 channel.last_import = import_started
                 channel.import_failed_attempts = 0
                 channel.import_failed_message = None
-                channel.save()
+                channel.save(update_fields=import_fields)
             except Exception as e:
                 if first_import:
                     channel.first_import = None
@@ -541,6 +546,7 @@ class PluginImporter:
                 channel.import_failed_message = str(e)
                 if channel.import_failed_attempts >= settings.MAX_CHANNEL_IMPORT_FAILURES:
                     channel.enabled = False
+                    import_fields.append('enabled')
                     recipients = self.source.community.managers or self.source.community.owner
                     notify.send(channel, 
                         recipient=recipients, 
@@ -551,7 +557,7 @@ class PluginImporter:
                         link=reverse('channels', kwargs={'source_id':self.source.id, 'community_id':self.source.community.id}),
                         error=str(e)
                     )
-                channel.save()
+                channel.save(update_fields=import_fields)
                 failures.append(channel.name)
                 if self.verbosity:
                     print("Failed to import %s: %s" %(channel.name, e))
