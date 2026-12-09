@@ -136,3 +136,42 @@ def test_a_contribution_recorded_twice_already_is_updated(client, acme):
     assert Activity.objects.get(contribution=first).long_description == (
         "Gave the March webinar"
     )
+
+
+def test_a_contribution_takes_over_its_conversations_activity(client, acme):
+    """A contribution sent with its conversation shows once in the member's activity."""
+    response = post(
+        client,
+        acme,
+        "/api/v1/conversation/",
+        {
+            "origin_id": "msg-43",
+            "speaker": "hamid",
+            "channel": "webinars",
+            "timestamp": "2025-03-04T10:00:00Z",
+            "content": "Here are the slides from the March webinar.",
+        },
+    )
+    assert response.status_code == 201
+    response = post(
+        client,
+        acme,
+        "/api/v1/contribution/",
+        {
+            "origin_id": "talk-10",
+            "author": "hamid",
+            "contribution_type": "Talk",
+            "channel": "webinars",
+            "timestamp": "2025-03-04T10:00:00Z",
+            "title": "Gave the March webinar",
+            "conversation": "msg-43",
+        },
+    )
+    assert response.status_code == 201
+
+    message = Conversation.objects.get(source=acme.source, origin_id="msg-43")
+    talk = Contribution.objects.get(source=acme.source, origin_id="talk-10")
+    assert talk.conversation == message
+    activity = Activity.objects.get(conversation=message)
+    assert activity.contribution == talk
+    assert Activity.objects.filter(member=talk.author).count() == 1
