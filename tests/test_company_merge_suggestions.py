@@ -275,6 +275,73 @@ def test_a_shared_platform_domain_gives_no_stem(acme):
     assert not suggested_between(owner, platform).exists()
 
 
+def test_a_country_subdomain_of_a_shared_platform_is_the_platform(acme):
+    first = company(acme, "Initech", website="https://uk.linkedin.com/company/initech")
+    second = company(
+        acme, "Initrode", website="https://www.linkedin.com/company/initech"
+    )
+    bare = company(acme, "Hooli", website="https://uk.linkedin.com")
+    mobile = company(acme, "Hooli XYZ", website="https://m.linkedin.com/")
+
+    suggest(acme)
+
+    assert suggested_between(first, second).get().reason == (
+        "Website match: linkedin.com/company/initech"
+    )
+    assert not suggested_between(bare, mobile).exists()
+
+
+def test_a_company_s_own_subdomain_of_a_shared_platform_is_its_website(acme):
+    first = company(acme, "Initech", website="https://initech.medium.com")
+    second = company(acme, "Initrode", website="https://initech.medium.com/")
+
+    suggest(acme)
+
+    assert suggested_between(first, second).get().reason == (
+        "Website match: initech.medium.com"
+    )
+
+
+def test_a_newly_listed_shared_platform_on_its_own_is_not_a_match(acme):
+    first = company(acme, "Initech", website="https://meetup.com")
+    second = company(acme, "Hooli", website="https://www.meetup.com/")
+    platform = company(acme, "Meetup")
+
+    suggest(acme)
+
+    assert not suggested_between(first, second).exists()
+    assert not suggested_between(first, platform).exists()
+    assert not suggested_between(second, platform).exists()
+
+
+@pytest.mark.parametrize(
+    "website",
+    [
+        "https://linkedin.com/company",
+        "https://linkedin.com/company/",
+        "https://linkedin.com/in/",
+        "https://facebook.com/pages",
+        "https://meetup.com/groups/",
+    ],
+)
+def test_a_shared_platform_needs_more_than_a_fixed_prefix(acme, website):
+    first = company(acme, "Initech", website=website)
+    second = company(acme, "Hooli", website=website)
+
+    suggest(acme)
+
+    assert not suggested_between(first, second).exists()
+
+
+def test_a_handle_on_a_shared_platform_is_a_match(acme):
+    first = company(acme, "Initech", website="https://medium.com/@initech")
+    second = company(acme, "Initrode", website="https://medium.com/@initech/")
+
+    suggest(acme)
+
+    assert suggested_between(first, second).exists()
+
+
 def test_a_name_that_is_another_company_s_domain_stem_is_a_match(acme):
     named = company(acme, "Hooli")
     owner = company(acme, "Hooli XYZ", "hooli.com")

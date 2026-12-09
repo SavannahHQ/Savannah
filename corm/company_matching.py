@@ -14,8 +14,10 @@ this order (the first rule that pairs them gives the reason):
 2. Their websites are on the same host, ignoring "www.", with the same path,
    ignoring a trailing slash, the query and the fragment. So
    linkedin.com/company/acme and linkedin.com/company/initech are not the same
-   website. Public email domains never count, and nor does the bare host of a
-   platform that many organisations share (SHARED_PLATFORM_HOSTS).
+   website. Public email domains never count. On a platform that many
+   organisations share (SHARED_PLATFORM_HOSTS, also under "www.", "m." or a
+   country code), only a path naming an organisation counts: not the bare
+   host, and not a fixed prefix such as linkedin.com/company on its own.
 3. Their names normalise to the same key (see name_keys).
 4. One company's name normalises to the stem of another company's domain or
    website host: "Acquia" and a company with the domain acquia.com. Stems are
@@ -59,9 +61,39 @@ SECOND_LEVEL_LABELS = frozenset(("co", "com", "org", "net", "ac", "gov", "edu"))
 # match, and it gives no domain stem.
 SHARED_PLATFORM_HOSTS = frozenset(
     (
-        "linkedin.com facebook.com github.com gitlab.com twitter.com x.com "
-        "medium.com sites.google.com youtube.com instagram.com crunchbase.com"
-    ).split()
+        "angel.co",
+        "bitbucket.org",
+        "bsky.app",
+        "crunchbase.com",
+        "discord.com",
+        "discord.gg",
+        "facebook.com",
+        "fb.com",
+        "github.com",
+        "gitlab.com",
+        "google.com",
+        "instagram.com",
+        "linkedin.com",
+        "linktr.ee",
+        "medium.com",
+        "meetup.com",
+        "sites.google.com",
+        "slack.com",
+        "substack.com",
+        "twitter.com",
+        "wellfound.com",
+        "wordpress.com",
+        "x.com",
+        "xing.com",
+        "youtu.be",
+        "youtube.com",
+    )
+)
+
+# Path segments on a shared platform that come before the part naming an
+# organisation, as "company" does in linkedin.com/company/acme.
+SHARED_PLATFORM_PREFIXES = frozenset(
+    ("company", "companies", "in", "school", "pages", "groups", "showcase", "orgs")
 )
 
 # A dotted name is read as a domain only when it starts with "www." or ends in
@@ -97,12 +129,21 @@ def _strip_www(host):
     return host[4:] if host.startswith("www.") else host
 
 
-def _is_shared_platform(host):
-    host = _strip_www(host)
-    return any(
-        host == shared or host.endswith("." + shared)
-        for shared in SHARED_PLATFORM_HOSTS
-    )
+def _shared_platform(host):
+    """The shared platform a host belongs to, or None.
+
+    A platform's own host counts, and so does the platform under "www.", "m."
+    or a two-letter country code (uk.linkedin.com), but not under any other
+    subdomain: acme.medium.com is Acme's own website.
+    """
+    if host in SHARED_PLATFORM_HOSTS:
+        return host
+    first, _, rest = host.partition(".")
+    if rest in SHARED_PLATFORM_HOSTS and (
+        first in ("www", "m") or (len(first) == 2 and first.isalpha())
+    ):
+        return rest
+    return None
 
 
 def _is_domain_name(folded):
@@ -194,14 +235,23 @@ def website_key(website):
     if not host or host in _public_domains():
         return None
     path = parts.path.rstrip("/")
+    platform = _shared_platform(host)
+    if platform is not None:
+        # Only a path beyond the platform's fixed prefixes names an organisation.
+        segments = [segment for segment in path.split("/") if segment]
+        while segments and segments[0] in SHARED_PLATFORM_PREFIXES:
+            segments = segments[1:]
+        if not segments:
+            return None
+        return platform + path, platform
     if not path:
-        return None if _is_shared_platform(host) else (host, host)
+        return host, host
     return host + path, host
 
 
 def domain_stem(host):
     """The name part of a host, such as "acquia" for acquia.com, or None."""
-    if _is_shared_platform(host):
+    if _shared_platform(_strip_www(host)) is not None:
         return None
     labels = _registered_labels(host)
     if len(labels) != 1:
