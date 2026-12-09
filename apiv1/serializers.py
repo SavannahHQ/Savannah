@@ -290,7 +290,6 @@ class ContributionSerializer(serializers.Serializer):
     conversation = ImportedModelRelatedField(Conversation, source_from='channel', required=False, allow_null=True)
     tags = TagsField(required=False)
 
-    @transaction.atomic
     def save(self, source):
         # Get or create speaker Member and Contact
         importer = PluginImporter(source)
@@ -348,24 +347,34 @@ class ContributionSerializer(serializers.Serializer):
                 })
                 contrib.tags.add(tag)
 
-        from_activity = None
-        if conversation is not None:
-            # A contribution belongs to one conversation: one it was sent with before
-            # lets go of it, and its activity is a comment again
-            for previous in Conversation.objects.filter(contribution=contrib).exclude(pk=conversation.pk):
-                Activity.objects.filter(conversation=previous, contribution=contrib).update(contribution=None, icon_name='fas fa-comments', short_description='Commented')
-                previous.contribution = None
-                previous.save(update_fields=['contribution'])
-                previous.update_activity()
-            # The link is held on the conversation, so it is saved there
-            conversation.contribution = contrib
-            conversation.save(update_fields=['contribution'])
-            # As the importers do, take over the conversation's activity, unless the
-            # contribution already has an activity of its own
-            from_activity = getattr(conversation, 'activity', None)
-            if from_activity is not None and Activity.objects.filter(contribution=contrib).exclude(pk=from_activity.pk).exists():
-                from_activity = None
-        contrib.update_activity(from_activity)
+        # One transaction, so that a failure here leaves no half-moved link
+        with transaction.atomic():
+            from_activity = None
+            if conversation is not None:
+                # A contribution belongs to one conversation: one it was sent with
+                # before lets go of it, and its activity is a comment again
+                for previous in Conversation.objects.filter(contribution=contrib).exclude(pk=conversation.pk):
+                    previous.contribution = None
+                    previous.save(update_fields=['contribution'])
+                    for activity in Activity.objects.filter(conversation=previous, contribution=contrib):
+                        activity.contribution = None
+                        activity.icon_name = 'fas fa-comments'
+                        activity.short_description = 'Commented'
+                        activity.timestamp = previous.timestamp
+                        activity.save()
+                        activity.tags.set(previous.tags.all())
+                    previous.update_activity()
+                # The link is held on the conversation, so it is saved there
+                conversation.contribution = contrib
+                conversation.save(update_fields=['contribution'])
+                # As the importers do, take over the conversation's activity, but only
+                # when no other contribution has it and this one has none of its own
+                from_activity = getattr(conversation, 'activity', None)
+                if from_activity is not None and from_activity.contribution_id not in (None, contrib.id):
+                    from_activity = None
+                if from_activity is not None and Activity.objects.filter(contribution=contrib).exclude(pk=from_activity.pk).exists():
+                    from_activity = None
+            contrib.update_activity(from_activity)
 
         update_channel(channel)
         return contrib

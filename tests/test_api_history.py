@@ -219,6 +219,7 @@ def test_a_contribution_can_be_sent_again_with_another_conversation(client, acme
     assert activity.conversation == second
     first_activity = Activity.objects.get(conversation=first)
     assert first_activity.short_description == "Commented"
+    assert first_activity.timestamp == first.timestamp
     assert Activity.objects.filter(member=talk.author).count() == 2
 
 
@@ -259,3 +260,51 @@ def test_a_contribution_sent_alone_and_then_with_a_conversation(client, acme):
     talk = Contribution.objects.get(source=acme.source, origin_id="talk-12")
     assert talk.conversation.origin_id == "msg-46"
     assert Activity.objects.filter(contribution=talk).count() == 1
+
+
+def test_a_conversation_moved_to_another_contribution_leaves_both_an_activity(
+    client, acme
+):
+    """A contribution that loses its conversation keeps its activity."""
+    acme.community.status = Community.ACTIVE  # the scheduled commands skip the others
+    acme.community.save(update_fields=("status",))
+    Tag.objects.create(
+        community=acme.community, name="webinar", color="2ca02c", keywords="webinar"
+    )
+    response = post(
+        client,
+        acme,
+        "/api/v1/conversation/",
+        {
+            "origin_id": "msg-47",
+            "speaker": "hamid",
+            "channel": "webinars",
+            "timestamp": "2025-03-04T10:00:00Z",
+            "content": "Slides and recording from the March webinar",
+        },
+    )
+    assert response.status_code == 201
+    for origin_id, title in (("talk-13", "Gave the webinar"), ("talk-14", "Recording")):
+        response = post(
+            client,
+            acme,
+            "/api/v1/contribution/",
+            {
+                "origin_id": origin_id,
+                "author": "hamid",
+                "contribution_type": "Talk",
+                "channel": "webinars",
+                "timestamp": "2025-03-04T10:00:00Z",
+                "title": title,
+                "conversation": "msg-47",
+            },
+        )
+        assert response.status_code == 201
+
+    call_command("tag_contributions")
+
+    for origin_id in ("talk-13", "talk-14"):
+        talk = Contribution.objects.get(source=acme.source, origin_id=origin_id)
+        assert Activity.objects.filter(contribution=talk).count() == 1
+    talk = Contribution.objects.get(source=acme.source, origin_id="talk-13")
+    assert list(talk.activity.tags.values_list("name", flat=True)) == ["webinar"]
