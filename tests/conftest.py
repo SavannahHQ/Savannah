@@ -1,6 +1,7 @@
 import datetime
 import http.server
 import io
+import json
 import os
 import subprocess  # nosec B404
 import sys
@@ -360,6 +361,33 @@ def web(monkeypatch):
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     yield service
     assert not service.unexpected, f"Unexpected requests: {service.unexpected}"
+
+
+@pytest.fixture
+def paged_web(monkeypatch):
+    """Like `web`, for APIs that page or refuse: each URL (without its query string)
+    gives the replies in `replies[url]` in turn, then repeats the last one. A reply is
+    (status, headers, body), and the body is sent as JSON."""
+    service = types.SimpleNamespace(replies={}, requests=[])
+
+    def send(adapter, request, **kwargs):
+        url = request.url.partition("?")[0]
+        service.requests.append(request.url)
+        replies = service.replies.get(url)
+        if not replies:
+            raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+        status, headers, body = replies.pop(0) if len(replies) > 1 else replies[0]
+        body = json.dumps(body).encode()
+        raw = HTTPResponse(
+            body=io.BytesIO(body),
+            headers={"Content-Type": "application/json", **headers},
+            status=status,
+            preload_content=False,
+        )
+        return adapter.build_response(request, raw)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    return service
 
 
 @pytest.fixture

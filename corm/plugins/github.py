@@ -1,6 +1,7 @@
 import datetime
 import re
 import requests
+from time import sleep, time
 from requests_oauthlib import OAuth2Session
 from django.conf import settings
 from django.shortcuts import redirect, get_object_or_404, reverse, render
@@ -221,7 +222,17 @@ class GithubImporter(PluginImporter):
         )
 
     def api_call(self, path):
-        return self.api_request(path, headers=self.API_HEADERS)
+        resp = self.api_request(path, headers=self.API_HEADERS)
+        if resp.status_code in (403, 429) and resp.headers.get('X-RateLimit-Remaining') == '0':
+            # The hourly allowance is used up, which a long import can do: wait until
+            # GitHub resets it (at most an hour) and try again.
+            try:
+                reset = int(resp.headers.get('X-RateLimit-Reset'))
+            except (TypeError, ValueError):
+                reset = time() + 60
+            sleep(min(max(reset - time(), 0) + 1, 3601))
+            resp = self.api_request(path, headers=self.API_HEADERS)
+        return resp
 
     def update_identity(self, identity):
         resp = self.api_call(GITHUB_USER_URL%{'username':identity.detail})
