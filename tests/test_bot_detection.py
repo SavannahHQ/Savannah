@@ -835,6 +835,20 @@ def test_undoing_a_merge_keeps_a_role_changed_by_hand_since(acme):
     assert (merged.role, merged.auto_update_role) == (Member.STAFF, False)
 
 
+def test_undoing_a_merge_hands_an_unchanged_role_back_to_detection(acme):
+    """The same role on both sides, set by hand only on the removed member."""
+    merged = merge_pair(
+        acme, kept=(Member.COMMUNITY, False), removed=(Member.COMMUNITY, True)
+    )
+    assert merged.auto_update_role is False
+
+    restored = MemberMergeRecord.objects.get(merged_with=merged).restore()
+
+    merged.refresh_from_db()
+    assert (merged.role, merged.auto_update_role) == (Member.COMMUNITY, True)
+    assert (restored.role, restored.auto_update_role) == (Member.COMMUNITY, False)
+
+
 # Undoing merges
 
 

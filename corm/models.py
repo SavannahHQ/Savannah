@@ -758,11 +758,12 @@ class MemberMergeRecord(models.Model):
                 self.merged_with.phone_number = original.get('phone_number')
             if original.get('mailing_address') != self.merged_with.mailing_address and removed.get('mailing_address') == self.merged_with.mailing_address:
                 self.merged_with.mailing_address = original.get('mailing_address')
-            if original.get('role') != self.merged_with.role and removed.get('role') == self.merged_with.role:
+            # The role and whether it was set by hand go back together, unless a
+            # manager has changed either of them since the merge.
+            if (removed.get('role') == self.merged_with.role
+                    and removed.get('auto_update_role', True) == self.merged_with.auto_update_role):
                 self.merged_with.role = original.get('role')
-                # Whether the role was set by hand goes back with the role.
-                if 'auto_update_role' in original:
-                    self.merged_with.auto_update_role = original['auto_update_role']
+                self.merged_with.auto_update_role = original.get('auto_update_role', True)
             if original.get('company') != self.merged_with.company_id and removed.get('company') == self.merged_with.company_id:
                 self.merged_with.company_id = original.get('company')
 
