@@ -109,6 +109,12 @@ else:
         % os.environ['BILLING_ENABLED']
     )
 
+# The site that django.contrib.sites (installed for the tip-of-the-day app, totd)
+# reports. Without it Django looks the site up by the request's host name, and pages
+# that ask for it, such as the admin login page, failed unless a site with that name
+# had been added. migrate creates site 1 when there is none.
+SITE_ID = 1
+
 # Application definition
 
 INSTALLED_APPS = [
