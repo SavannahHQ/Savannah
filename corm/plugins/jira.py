@@ -27,6 +27,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.shortcuts import redirect, render, reverse
 from django.urls import path
+from django.views.decorators.debug import sensitive_post_parameters
 
 from corm.plugins import BasePlugin, PluginImporter
 from corm.models import Source, Contribution, ContributionType
@@ -192,6 +193,7 @@ class SourceAdd(SavannahView):
     def _add_sources_message(self):
         pass
 
+    @sensitive_post_parameters('auth_secret')
     @login_required
     def as_view(request):
         view = SourceAdd(request, community_id=request.session.get('community'))
