@@ -1,4 +1,5 @@
 import datetime
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -34,14 +35,17 @@ def comment(comment_id, post_id):
 def test_stackexchange_import_reads_every_page_of_comments(acme, paged_web, settings):
     """A post with more comments than fit on one page has all of them imported."""
     settings.STACKEXCHANGE_CLIENT_KEY = "stackexchange-key"
-    paged_web.replies[f"{API}/questions/"] = [(200, {}, {"has_more": False, "items": [{
+    question = {
         "question_id": 101,
         "title": "How do I install it?",
         "body": "<p>It fails.</p>",
         "creation_date": POSTED,
         "link": "https://stackoverflow.com/q/101",
         "owner": owner(1, "Ada"),
-    }]})]
+    }
+    paged_web.replies[f"{API}/questions/"] = [
+        (200, {}, {"has_more": False, "items": [question]})
+    ]
     paged_web.replies[f"{API}/questions/101/answers"] = [
         (200, {}, {"has_more": False, "items": []})
     ]
@@ -62,7 +66,11 @@ def test_stackexchange_import_reads_every_page_of_comments(acme, paged_web, sett
         channel, datetime.datetime(2026, 11, 1)
     )
 
-    assert set(
-        Conversation.objects.filter(channel=channel, thread_start__isnull=False)
-        .values_list("content", flat=True)
-    ) == {"Comment 1", "Comment 2"}
+    comments = Conversation.objects.filter(channel=channel, thread_start__isnull=False)
+    assert set(comments.values_list("content", flat=True)) == {"Comment 1", "Comment 2"}
+    comment_pages = [
+        parse_qs(urlsplit(url).query)["page"]
+        for url in paged_web.requests
+        if urlsplit(url).path == "/2.2/posts/101/comments"
+    ]
+    assert comment_pages == [["1"], ["2"]]

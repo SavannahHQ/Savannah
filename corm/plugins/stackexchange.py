@@ -382,16 +382,16 @@ class StackExchangeImporter(PluginImporter):
 
         posts = questions.union(answers)
         for post in posts:
-            posts_page = 1
+            comments_page = 1
             retries = 5
-            while posts_page:
+            while comments_page:
                 # Pause between pages when doing a full import
-                if full_import and posts_page > 1:
+                if full_import and comments_page > 1:
                     sleep(5)
 
                 comments_resp = self.api_call(SITE_COMMENTS_URL % {
                     'question_id': post.origin_id,
-                    'page': posts_page,
+                    'page': comments_page,
                     'from_date': self.strftime(from_date),
                 })
                 if comments_resp.status_code == 200:
@@ -419,9 +419,9 @@ class StackExchangeImporter(PluginImporter):
 
 
                     if comments_data.get('has_more', False):
-                        posts_page += 1
+                        comments_page += 1
                     else:
-                        posts_page = 0
+                        comments_page = 0
                         break
 
                 # Comments api call failed
