@@ -109,10 +109,10 @@ else:
         % os.environ['BILLING_ENABLED']
     )
 
-# The site that django.contrib.sites (installed for the tip-of-the-day app, totd)
-# reports. Without it Django looks the site up by the request's host name, and pages
-# that ask for it, such as the admin login page, failed unless a site with that name
-# had been added. migrate creates site 1 when there is none.
+# django.contrib.sites is installed for the tip-of-the-day app (totd). With SITE_ID
+# set, the current site is this row rather than one looked up by the request's host
+# name. Migration frontendv2 0009 adds the row, from SITE_DOMAIN and SITE_NAME, if
+# the table has none with this id.
 SITE_ID = 1
 
 # Application definition
