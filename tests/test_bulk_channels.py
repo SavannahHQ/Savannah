@@ -1,11 +1,13 @@
-"""Adding several of a source's channels to the tracker at once."""
+"""Adding several of a source's channels to the tracker at once, and removing them."""
+
+import datetime
 
 import pytest
 from django.contrib.messages import constants, get_messages
 from django.urls import reverse
 
 from corm.connectors import ConnectionManager
-from corm.models import Channel, Source
+from corm.models import Channel, Conversation, Source
 from corm.plugins import BasePlugin
 from frontendv2.views.sources import Channels
 
@@ -411,3 +413,194 @@ class TestPage:
 
         assert "Add all (4)" in content
         assert "2 private not included" in content
+
+
+def track(source, *names):
+    return [Channel.objects.create(source=source, origin_id=f"c/{name}", name=name) for name in names]
+
+
+def talk_in(channel, member, times):
+    for n in range(times):
+        Conversation.objects.create(
+            community=channel.source.community,
+            source=channel.source,
+            channel=channel,
+            origin_id=f"{channel.origin_id}/t{n}",
+            speaker=member,
+            content="Hello",
+            timestamp=datetime.datetime.utcnow(),
+        )
+
+
+def remove_selected(*channels):
+    return {"remove_selected": "1", "remove_channel_ids": [str(c.pk) for c in channels]}
+
+
+def confirm_removal(*channels):
+    return {"remove_confirm": "yes", "channel_ids": [str(c.pk) for c in channels]}
+
+
+def remaining(source):
+    return set(Channel.objects.filter(source=source).values_list("name", flat=True))
+
+
+class TestRemoveSelected:
+    def test_asks_before_removing(self, owner_client, acme, forum, source, channels_url):
+        """Remove selected shows a confirmation page and removes nothing yet."""
+        news, dev, events = track(source, "News", "Dev", "Events")
+        talk_in(news, acme.member, 3)
+        talk_in(dev, acme.member, 2)
+
+        response = owner_client.post(channels_url, remove_selected(news, dev))
+
+        assert response.status_code == 200
+        assert remaining(source) == {"News", "Dev", "Events"}
+        content = response.content.decode()
+        assert "Remove 2 channels?" in content
+        assert "<b>News</b>" in content and "<b>Dev</b>" in content
+        assert "5 conversations" in content
+        assert f'name="channel_ids" value="{news.pk}"' in content
+        assert f'name="channel_ids" value="{events.pk}"' not in content
+
+    def test_confirming_removes_the_channels_and_their_data(self, owner_client, acme, forum, source, channels_url):
+        """Confirming removes the chosen channels, their conversations with them."""
+        news, dev, events = track(source, "News", "Dev", "Events")
+        talk_in(news, acme.member, 3)
+
+        response = owner_client.post(channels_url, confirm_removal(news, dev))
+
+        assert response.status_code == 302
+        assert remaining(source) == {"Events"}
+        assert not Conversation.objects.filter(origin_id__startswith="c/News/").exists()
+        assert texts_of(response, "success") == ["Removed 2 channels: <b>Dev</b>, <b>News</b>"]
+
+    def test_ignores_unknown_ids(self, owner_client, forum, source, channels_url):
+        """Ids that are not tracked channels of this source are ignored."""
+        news, dev = track(source, "News", "Dev")
+        data = {"remove_confirm": "yes", "channel_ids": [str(news.pk), "999999", "9" * 30, "not-a-number", ""]}
+
+        response = owner_client.post(channels_url, data)
+
+        assert remaining(source) == {"Dev"}
+        assert texts_of(response, "success") == ["Removed <b>News</b>"]
+
+    def test_only_this_sources_channels_are_listed_or_removed(self, owner_client, acme, forum, source, channels_url):
+        """A channel of the community's other source is left alone."""
+        (news,) = track(source, "News")
+
+        page = owner_client.post(channels_url, {"remove_selected": "1", "remove_channel_ids": [str(news.pk), str(acme.channel.pk)]})
+        assert "Remove <b>News</b>?" in page.content.decode()
+
+        owner_client.post(channels_url, {"remove_confirm": "yes", "channel_ids": [str(news.pk), str(acme.channel.pk)]})
+
+        assert remaining(source) == set()
+        assert Channel.objects.filter(pk=acme.channel.pk).exists()
+
+    def test_selecting_nothing_removes_nothing(self, owner_client, forum, source, channels_url):
+        """With nothing ticked there is no confirmation page and nothing is removed."""
+        track(source, "News")
+
+        response = owner_client.post(channels_url, {"remove_selected": "1"})
+
+        assert response.status_code == 302
+        assert remaining(source) == {"News"}
+        assert texts_of(response, "info") == ["No channels were removed."]
+
+
+class TestRemoveAll:
+    def test_asks_before_removing_every_tracked_channel(self, owner_client, forum, source, channels_url):
+        """Remove all lists every tracked channel of the source for confirmation."""
+        channels = track(source, "News", "Dev", "Events")
+
+        response = owner_client.post(channels_url, {"remove_all": "1"})
+
+        assert response.status_code == 200
+        assert remaining(source) == {"News", "Dev", "Events"}
+        content = response.content.decode()
+        assert "Remove 3 channels?" in content
+        for channel in channels:
+            assert f'name="channel_ids" value="{channel.pk}"' in content
+
+    def test_confirming_removes_them_all(self, owner_client, forum, source, channels_url):
+        """Confirming Remove all removes every listed channel."""
+        channels = track(source, "News", "Dev", "Events")
+
+        response = owner_client.post(channels_url, confirm_removal(*channels))
+
+        assert remaining(source) == set()
+        assert texts_of(response, "success") == ["Removed 3 channels: <b>Dev</b>, <b>Events</b>, <b>News</b>"]
+
+    def test_many_channels_are_counted_not_named(self, owner_client, forum, source, channels_url):
+        """With many channels the confirmation page and the message give a count."""
+        channels = track(source, *[f"Category {n:02}" for n in range(12)])
+
+        page = owner_client.post(channels_url, {"remove_all": "1"}).content.decode()
+        assert "Remove 12 channels?" in page
+        assert "<b>Category 00</b>" not in page
+
+        response = owner_client.post(channels_url, confirm_removal(*channels))
+        assert texts_of(response, "success") == ["Removed 12 channels."]
+
+    def test_with_nothing_tracked_removes_nothing(self, owner_client, forum, source, channels_url):
+        """Remove all with no tracked channels goes straight back to the page."""
+        response = owner_client.post(channels_url, {"remove_all": "1"})
+
+        assert response.status_code == 302
+        assert texts_of(response, "info") == ["No channels were removed."]
+
+
+class TestRemoveLimits:
+    def test_removes_at_most_the_cap(self, owner_client, monkeypatch, forum, source, channels_url):
+        """One removal takes at most MAX_CHANNELS_PER_REMOVE channels and says so."""
+        monkeypatch.setattr(Channels, "MAX_CHANNELS_PER_REMOVE", 2)
+        channels = track(source, "A", "B", "C")
+
+        page = owner_client.post(channels_url, {"remove_all": "1"}).content.decode()
+        assert "Remove 2 channels?" in page
+        assert "Only the first 2 will be removed - remove again for the rest." in page
+
+        response = owner_client.post(channels_url, confirm_removal(*channels))
+
+        assert remaining(source) == {"C"}
+        assert "Removed the first 2 - remove again for the rest." in texts_of(response, "info")
+
+
+class TestRemoveMessages:
+    def test_names_are_shown_as_text(self, owner_client, forum, source, channels_url):
+        """Channel names appear on the confirmation page and in messages as text, not markup."""
+        (odd,) = track(source, "<i>Tips</i> & tricks")
+
+        page = owner_client.post(channels_url, remove_selected(odd)).content.decode()
+        response = owner_client.post(channels_url, confirm_removal(odd))
+
+        assert "&lt;i&gt;Tips&lt;/i&gt; &amp; tricks" in page
+        assert "<i>Tips</i>" not in page
+        assert texts_of(response, "success") == ["Removed <b>&lt;i&gt;Tips&lt;/i&gt; &amp; tricks</b>"]
+
+
+class TestRemoveOne:
+    def test_the_remove_button_still_asks_then_removes(self, owner_client, forum, source, channels_url):
+        """A row's Remove button still confirms first, then removes the channel."""
+        news, dev = track(source, "News", "Dev")
+
+        page = owner_client.post(channels_url, {"remove_channel": str(news.pk)})
+        assert page.status_code == 200
+        assert remaining(source) == {"News", "Dev"}
+
+        owner_client.post(channels_url, {"delete_confirm": "yes", "object_id": str(news.pk)})
+
+        assert remaining(source) == {"Dev"}
+
+
+class TestRemovePage:
+    def test_tracked_channels_have_labelled_checkboxes(self, owner_client, forum, source, channels_url):
+        """Each tracked channel has a labelled checkbox, next to the bulk remove buttons."""
+        (news,) = track(source, "News")
+
+        content = owner_client.get(channels_url).content.decode()
+
+        assert f'name="remove_channel_ids" value="{news.pk}"' in content
+        assert "Select News for removal" in content
+        assert 'name="remove_selected"' in content
+        assert 'name="remove_all"' in content
+        assert 'id="select_all_tracked"' in content

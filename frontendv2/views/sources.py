@@ -135,6 +135,10 @@ class Channels(SavannahView):
     NAMED_IN_MESSAGES = 5
     # The most channels one Add selected or Add all tracks at a time.
     MAX_CHANNELS_PER_ADD = 200
+    # The most channels one Remove selected or Remove all removes at a time.
+    MAX_CHANNELS_PER_REMOVE = 200
+    # The removal confirmation page names the channels when there are no more than this.
+    NAMED_ON_CONFIRM = 10
 
     def __init__(self, request, community_id, source_id):
         super().__init__(request, community_id)
@@ -303,11 +307,79 @@ class Channels(SavannahView):
     def _channel_names(self, names):
         return format_html_join(", ", "<b>{}</b>", ((name,) for name in names))
 
+    def _channels_to_remove(self, ids):
+        """The source's tracked channels with the given ids, or all of them when ids is None.
+
+        Ids that are not tracked channels of this source are ignored. Returns at most
+        MAX_CHANNELS_PER_REMOVE channels, and whether there were more.
+        """
+        if ids is None:
+            channels = Channel.objects.filter(source=self.source)
+        else:
+            ids = [int(channel_id) for channel_id in ids if str(channel_id).isdigit() and len(str(channel_id)) <= 18]
+            channels = Channel.objects.filter(source=self.source, id__in=ids)
+        channels = list(channels.order_by('name', 'id')[:self.MAX_CHANNELS_PER_REMOVE + 1])
+        return channels[:self.MAX_CHANNELS_PER_REMOVE], len(channels) > self.MAX_CHANNELS_PER_REMOVE
+
+    def confirm_remove_channels(self, request, ids=None):
+        """The page that asks before removing channels, or None when there is nothing to remove."""
+        channels, more = self._channels_to_remove(ids)
+        if not channels:
+            messages.info(self.request, "No channels were removed.")
+            return None
+        conversation_count = Conversation.objects.filter(channel__in=channels).count()
+        contribution_count = Contribution.objects.filter(channel__in=channels).count()
+        event_count = Event.objects.filter(channel__in=channels).count()
+        context = self.context
+        context.update({
+            'remove_channels': channels,
+            'remove_named': len(channels) <= self.NAMED_ON_CONFIRM,
+            'remove_more': more,
+            'remove_cap': self.MAX_CHANNELS_PER_REMOVE,
+            'remove_dependencies': [
+                (count, pluralize(count, name))
+                for count, name in (
+                    (conversation_count, "conversation"),
+                    (contribution_count, "contribution"),
+                    (event_count, "event"),
+                )
+                if count
+            ],
+        })
+        return render(request, "savannahv2/channels_remove_confirm.html", context)
+
+    def remove_channels(self, ids):
+        """Remove the source's tracked channels with the given ids, along with their data."""
+        with transaction.atomic():
+            channels, more = self._channels_to_remove(ids)
+            names = [channel.name for channel in channels]
+            Channel.objects.filter(source=self.source, id__in=[channel.id for channel in channels]).delete()
+
+        if not names:
+            messages.info(self.request, "No channels were removed.")
+        elif len(names) == 1:
+            messages.success(self.request, format_html("Removed <b>{}</b>", names[0]))
+        elif len(names) <= self.NAMED_IN_MESSAGES:
+            messages.success(self.request, format_html("Removed {} channels: {}", len(names), self._channel_names(names)))
+        else:
+            messages.success(self.request, format_html("Removed {} channels.", len(names)))
+        if more:
+            messages.info(self.request, format_html("Removed the first {} - remove again for the rest.", self.MAX_CHANNELS_PER_REMOVE))
+
     @login_required
     def as_view(request, community_id, source_id):
         view = Channels(request, community_id, source_id)
 
         if request.method == 'POST':
+            if 'remove_selected' in request.POST or 'remove_all' in request.POST:
+                ids = None if 'remove_all' in request.POST else request.POST.getlist('remove_channel_ids')
+                confirm_page = view.confirm_remove_channels(request, ids)
+                if confirm_page is not None:
+                    return confirm_page
+                return redirect('channels', community_id=community_id, source_id=source_id)
+            if 'remove_confirm' in request.POST:
+                view.remove_channels(request.POST.getlist('channel_ids'))
+                return redirect('channels', community_id=community_id, source_id=source_id)
             if 'track_all' in request.POST:
                 view.track_all_channels(request, request.POST.get('search_channels', '').strip())
                 return redirect('channels', community_id=community_id, source_id=source_id)

@@ -20,14 +20,23 @@
             <div class="col-lg-12 mb-12">
 
               <!-- New Members-->
+              {% with tracked_channels=view.all_channels %}
               <div class="card shadow mb-4">
-                <div class="card-header py-3">
+                <div class="card-header py-3 d-flex flex-row flex-wrap align-items-center justify-content-between">
                   <h6 class="m-0 font-weight-bold text-primary">Tracked Channels</h6>
+                  {% if tracked_channels %}
+                  <form id="bulk_remove_form" class="inline-form" action="{% url 'channels' view.community.id view.source.id %}" method="POST" role="group" aria-label="Remove several channels">
+                    {% csrf_token %}
+                    <button class="btn btn-danger btn-sm mr-2 my-1" type="submit" name="remove_selected" value="1"><i class="fas fa-trash" aria-hidden="true"></i> Remove selected</button>
+                    <button class="btn btn-danger btn-sm my-1" type="submit" name="remove_all" value="1"><i class="fas fa-trash" aria-hidden="true"></i> Remove all ({{tracked_channels|length}})</button>
+                  </form>
+                  {% endif %}
                 </div>
                 <div class="card-body p-0 responsive">
                 <table class="table">
                 <thead>
                   <tr>
+                    <th scope="col" width="40px">{% if tracked_channels %}<input type="checkbox" id="select_all_tracked" form="bulk_remove_form" aria-label="Select all tracked channels for removal">{% endif %}</th>
                     <th scope="col">Name</th>
                     <th scope="col">Tag</th>
                     <th scope="col">Activities</th>
@@ -36,8 +45,12 @@
                   </tr>
                 </thead>
                 <tbody>
-                {% for channel in view.all_channels %}
+                {% for channel in tracked_channels %}
                 <tr>
+                  <td>
+                    <input type="checkbox" class="remove_channel_checkbox" id="remove_channel_{{channel.id}}" form="bulk_remove_form" name="remove_channel_ids" value="{{channel.id}}">
+                    <label class="sr-only" for="remove_channel_{{channel.id}}">Select {{ channel.name }} for removal</label>
+                  </td>
                   <td class="show-children-on-hover">
                     {{ channel.name }}
                     {% if channel.import_failed_attempts > 0 %}<i data-toggle="tooltip" class="fas fa-exclamation-triangle text-danger" title="{{channel.import_failed_message}}">&nbsp;</i>{% endif %}
@@ -85,6 +98,7 @@
                 </table>
                 </div>
               </div>
+              {% endwith %}
 
             </div>
           </div>
@@ -160,14 +174,17 @@
 
 {% block page_scripts %}
   <script>
-$('#select_all_channels').on('change', function () {
-    $('.track_channel_checkbox').prop('checked', this.checked);
-});
-$('.track_channel_checkbox').on('change', function () {
-    var boxes = $('.track_channel_checkbox');
-    var checked = boxes.filter(':checked').length;
-    $('#select_all_channels').prop('checked', checked === boxes.length).prop('indeterminate', checked > 0 && checked < boxes.length);
-});
+function selectAll(header, boxes) {
+    $(header).on('change', function () {
+        $(boxes).prop('checked', this.checked);
+    });
+    $(boxes).on('change', function () {
+        var checked = $(boxes).filter(':checked').length;
+        $(header).prop('checked', checked === $(boxes).length).prop('indeterminate', checked > 0 && checked < $(boxes).length);
+    });
+}
+selectAll('#select_all_channels', '.track_channel_checkbox');
+selectAll('#select_all_tracked', '.remove_channel_checkbox');
 $('.tag_form_dropdown').on('hide.bs.dropdown', function (e) {
     var tags = e.relatedTarget.parentElement.getElementsByClassName("tag_select");
     var tags_html = "";
