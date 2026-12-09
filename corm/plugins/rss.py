@@ -133,6 +133,16 @@ class RssPlugin(BasePlugin):
             raise Exception("Request failed: %s" % resp.content)
         return channels
 
+# Where an item names its author, in order of preference. Podcast feeds often give
+# only itunes:author. The channel's own itunes:author is the show, not a person,
+# so it is never used.
+AUTHOR_TAGS = (
+    '{http://purl.org/dc/elements/1.1/}creator',
+    'author',
+    '{http://www.itunes.com/dtds/podcast-1.0.dtd}author',
+)
+
+
 class RssImporter(PluginImporter):
 
     def __init__(self, source):
@@ -168,16 +178,11 @@ class RssImporter(PluginImporter):
     def import_item(self, item, channel, source, community):
         article_link = item.find('link').text
         guid_node = item.find('guid')
-        author_node = item.find('{http://purl.org/dc/elements/1.1/}creator')
-        if author_node is None:
-            author_node = item.find('author')
-        if author_node is None:
-            # Podcast feeds name the host here rather than in dc:creator or author.
-            author_node = item.find('{http://www.itunes.com/dtds/podcast-1.0.dtd}author')
-        if author_node is None or not hasattr(author_node, 'text'):
-            return
-        author_name = author_node.text
-        if author_name is None:
+        author_name = next(
+            (name for name in (item.findtext(tag, '').strip() for tag in AUTHOR_TAGS) if name),
+            '',
+        )
+        if not author_name:
             print("No author name for article: %s" % article_link)
             return
         tstamp = self.strptime(item.find('pubDate').text.strip()).replace(tzinfo=None)

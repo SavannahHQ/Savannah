@@ -46,7 +46,7 @@ RELEASE_FEED = """<?xml version="1.0" encoding="UTF-8"?>
 </rss>
 """.encode()
 
-PODCAST_FEED = """<?xml version="1.0" encoding="UTF-8"?>
+PODCAST_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <channel>
     <title>The Community Podcast</title>
@@ -68,9 +68,25 @@ PODCAST_FEED = """<?xml version="1.0" encoding="UTF-8"?>
       <pubDate>Thu, 05 Nov 2026 08:00:00 +0000</pubDate>
       <description>A guest takes over.</description>
     </item>
+    <item>
+      <title>Episode 14: Tidy tags</title>
+      <link>https://podcast.example.com/14</link>
+      <author/>
+      <itunes:author>
+        Katherine Johnson
+      </itunes:author>
+      <pubDate>Fri, 06 Nov 2026 08:00:00 +0000</pubDate>
+      <description>An empty author tag and a wrapped one.</description>
+    </item>
+    <item>
+      <title>Episode 15: Nobody named</title>
+      <link>https://podcast.example.com/15</link>
+      <pubDate>Sat, 07 Nov 2026 08:00:00 +0000</pubDate>
+      <description>No author at item level.</description>
+    </item>
   </channel>
 </rss>
-""".encode()
+"""
 
 MEETUP_CALENDAR = b"""BEGIN:VCALENDAR
 VERSION:2.0
@@ -128,7 +144,11 @@ def test_rss_import_keeps_a_lone_emoji_in_an_english_feed(acme, web):
 
 
 def test_rss_import_credits_a_podcast_episode_to_its_itunes_author(acme, web):
-    """Podcast feeds name the host in itunes:author; dc:creator still comes first when both are given."""
+    """Episodes are credited to the first author tag with a name in it, trimmed.
+
+    The show's own itunes:author is not a person, so an episode with no author
+    of its own is skipped rather than credited to the show.
+    """
     web.responses[("GET", FEED_URL)] = ("application/rss+xml", PODCAST_FEED)
     channel = add_channel(acme.community, connector="corm.plugins.rss", url=FEED_URL)
 
@@ -141,6 +161,7 @@ def test_rss_import_credits_a_podcast_episode_to_its_itunes_author(acme, web):
     assert authors == {
         "Episode 12: Getting started": "Grace Hopper",
         "Episode 13: Guest host": "Alan Turing",
+        "Episode 14: Tidy tags": "Katherine Johnson",
     }
 
 
