@@ -3,7 +3,7 @@ import hashlib
 from collections import OrderedDict
 from rest_framework import serializers
 
-from corm.models import Source, Channel, Member, Contact, Conversation, Contribution, ContributionType, Tag, Event, Company, Activity
+from corm.models import Channel, Member, Contact, Conversation, Contribution, ContributionType, Tag
 from corm.plugins import PluginImporter
 from django.db import models
 
@@ -339,14 +339,8 @@ class ContributionSerializer(serializers.Serializer):
             contrib.title = self.validated_data.get('title')
             contrib.location = self.validated_data.get('location')
             contrib.conversation = conversation
+            contrib.save()
             created = False
-
-        # Record it in the member's activity, as the importers do, taking over the
-        # conversation's entry when it has one
-        from_activity = None
-        if conversation is not None:
-            from_activity = Activity.objects.filter(conversation=conversation).first()
-        contrib.update_activity(from_activity)
 
         for tag_name in self.validated_data.get('tags', []):
             if tag_name is not None and len(tag_name.strip()) > 0:
@@ -354,6 +348,9 @@ class ContributionSerializer(serializers.Serializer):
                     'color': random_tag_color(community=source.community)
                 })
                 contrib.tags.add(tag)
+
+        # As the importers do, taking over the conversation's activity when it has one
+        contrib.update_activity(getattr(conversation, 'activity', None))
 
         update_channel(channel)
         return contrib

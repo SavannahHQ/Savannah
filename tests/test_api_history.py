@@ -1,10 +1,17 @@
 import datetime
 
 import pytest
-
 from django.core.management import call_command
 
-from corm.models import Activity, Community, Contact, Contribution, Conversation, Tag
+from corm.models import (
+    Activity,
+    Community,
+    Contact,
+    Contribution,
+    ContributionType,
+    Conversation,
+    Tag,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -21,7 +28,7 @@ def post(client, acme, path, data):
 
 
 def test_an_integration_can_send_its_history_again(client, acme):
-    """Sending the same old records twice files them once, in the month they happened."""
+    """Old records sent twice are filed once, in the month they happened."""
     conversation = {
         "origin_id": "msg-42",
         "speaker": "hamid",
@@ -36,11 +43,14 @@ def test_an_integration_can_send_its_history_again(client, acme):
         "channel": "webinars",
         "timestamp": "2025-03-04T10:00:00Z",
         "title": "Gave the March webinar",
+        "tags": ["speaker"],
     }
 
     for _ in range(2):
-        assert post(client, acme, "/api/v1/conversation/", conversation).status_code == 201
-        assert post(client, acme, "/api/v1/contribution/", contribution).status_code == 201
+        response = post(client, acme, "/api/v1/conversation/", conversation)
+        assert response.status_code == 201
+        response = post(client, acme, "/api/v1/contribution/", contribution)
+        assert response.status_code == 201
 
     assert Contact.objects.filter(source=acme.source, origin_id="hamid").count() == 1
     message = Conversation.objects.get(source=acme.source, origin_id="msg-42")
@@ -48,7 +58,9 @@ def test_an_integration_can_send_its_history_again(client, acme):
     assert message.timestamp == MARCH
     assert talk.timestamp == MARCH
     assert talk.author.first_seen == MARCH
-    assert Activity.objects.filter(contribution=talk).count() == 1
+    activity = Activity.objects.get(contribution=talk)
+    assert list(activity.tags.values_list("name", flat=True)) == ["speaker"]
+    assert list(talk.tags.values_list("name", flat=True)) == ["speaker"]
 
 
 def test_contributions_sent_by_an_integration_can_be_tagged(client, acme):
@@ -58,17 +70,69 @@ def test_contributions_sent_by_an_integration_can_be_tagged(client, acme):
     Tag.objects.create(
         community=acme.community, name="webinar", color="2ca02c", keywords="webinar"
     )
-    response = post(client, acme, "/api/v1/contribution/", {
-        "origin_id": "talk-8",
-        "author": "hamid",
-        "contribution_type": "Talk",
-        "channel": "webinars",
-        "timestamp": "2025-03-04T10:00:00Z",
-        "title": "Gave the April webinar",
-    })
+    response = post(
+        client,
+        acme,
+        "/api/v1/contribution/",
+        {
+            "origin_id": "talk-8",
+            "author": "hamid",
+            "contribution_type": "Talk",
+            "channel": "webinars",
+            "timestamp": "2025-03-04T10:00:00Z",
+            "title": "Gave the April webinar",
+            "tags": ["speaker"],
+        },
+    )
     assert response.status_code == 201
 
     call_command("tag_contributions")
 
     talk = Contribution.objects.get(source=acme.source, origin_id="talk-8")
-    assert list(talk.tags.values_list("name", flat=True)) == ["webinar"]
+    assert set(talk.tags.values_list("name", flat=True)) == {"speaker", "webinar"}
+    assert set(talk.activity.tags.values_list("name", flat=True)) == {
+        "speaker",
+        "webinar",
+    }
+
+
+def test_a_contribution_recorded_twice_already_is_updated(client, acme):
+    """When two contributions share an origin ID, sending it again updates the first."""
+    contribution_type = ContributionType.objects.create(
+        community=acme.community, source=acme.source, name="Talk"
+    )
+    first, _ = (
+        Contribution.objects.create(
+            community=acme.community,
+            source=acme.source,
+            channel=acme.channel,
+            contribution_type=contribution_type,
+            origin_id="talk-9",
+            title="Old title",
+            author=acme.member,
+            timestamp=datetime.datetime(2025, 1, 1),
+        )
+        for _ in range(2)
+    )
+
+    response = post(
+        client,
+        acme,
+        "/api/v1/contribution/",
+        {
+            "origin_id": "talk-9",
+            "author": "hamid",
+            "contribution_type": "Talk",
+            "channel": "webinars",
+            "timestamp": "2025-03-04T10:00:00Z",
+            "title": "Gave the March webinar",
+        },
+    )
+
+    assert response.status_code == 201
+    first.refresh_from_db()
+    assert first.title == "Gave the March webinar"
+    assert first.timestamp == MARCH
+    assert Activity.objects.get(contribution=first).long_description == (
+        "Gave the March webinar"
+    )
