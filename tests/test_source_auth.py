@@ -3,6 +3,7 @@ import json
 
 import pytest
 from django.core.management import call_command
+from django.urls import reverse
 
 from corm.models import (
     Channel,
@@ -475,3 +476,115 @@ def test_an_import_that_cannot_renew_its_sign_in_marks_the_source(acme, web):
     assert source.auth_status == Source.AUTH_FAILING
     assert source.auth_error == "Savannah has no renewable sign-in for this source"
     assert web.requests == []
+
+
+def auth_page(community):
+    return reverse("source_auth", kwargs={"community_id": community.pk})
+
+
+def test_the_sign_in_page_lists_each_source_with_its_status(owner_client, acme, web):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    Source.objects.filter(pk=source.pk).update(
+        auth_status=Source.AUTH_FAILING,
+        auth_checked=YESTERDAY,
+        auth_error="The service refused the sign-in (HTTP 401)",
+    )
+    Source.objects.create(
+        community=acme.community,
+        connector="corm.plugins.rss",
+        name="News feed",
+        server=FEED_URL,
+    )
+
+    response = owner_client.get(auth_page(acme.community))
+
+    assert response.status_code == 200
+    page = response.content.decode()
+    assert "github" in page
+    assert "News feed" in page
+    assert "The service refused the sign-in (HTTP 401)" in page
+    assert "Failing" in page
+    assert "Not needed" in page
+    assert TOKEN not in page
+
+
+def test_the_sign_in_page_needs_a_signed_in_manager(client, acme):
+    response = client.get(auth_page(acme.community))
+
+    assert response.status_code == 302
+    assert response["Location"].startswith(reverse("login"))
+
+
+def test_check_now_checks_the_source_and_reports_back(owner_client, acme, web):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    web.responses[("GET", "https://api.github.com/user")] = json_answer(
+        {"login": "acme"}
+    )
+
+    response = owner_client.post(
+        auth_page(acme.community), {"check_source": source.pk}, follow=True
+    )
+
+    assert response.redirect_chain[-1][0] == auth_page(acme.community)
+    source.refresh_from_db()
+    assert source.auth_status == Source.AUTH_OK
+    assert "working" in response.content.decode()
+
+
+def test_check_now_runs_at_most_once_a_minute_for_a_source(owner_client, acme, web):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    web.responses[("GET", "https://api.github.com/user")] = json_answer(
+        {"login": "acme"}
+    )
+    owner_client.post(auth_page(acme.community), {"check_source": source.pk})
+
+    response = owner_client.post(
+        auth_page(acme.community), {"check_source": source.pk}, follow=True
+    )
+
+    assert response.status_code == 200
+    assert len(web.requests) == 1
+    assert "less than a minute ago" in response.content.decode()
+
+
+def test_check_now_for_an_unknown_source_is_not_found(owner_client, acme):
+    missing = Source.objects.order_by("-pk").first().pk + 1000
+
+    for value in (missing, "not-a-number"):
+        response = owner_client.post(auth_page(acme.community), {"check_source": value})
+        assert response.status_code == 404
+
+
+def test_check_now_needs_the_page_form_token(acme):
+    from django.test import Client
+
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(acme.owner)
+
+    response = client.post(auth_page(acme.community), {"check_source": acme.source.pk})
+
+    assert response.status_code == 403
+
+
+def test_the_sources_page_links_to_the_sign_in_page(owner_client, acme):
+    response = owner_client.get(
+        reverse("sources", kwargs={"community_id": acme.community.pk})
+    )
+
+    assert auth_page(acme.community) in response.content.decode()
+
+
+def test_the_sources_page_warns_about_a_failing_sign_in(owner_client, acme, web):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    sources_page = reverse("sources", kwargs={"community_id": acme.community.pk})
+    assert (
+        "can no longer sign in" not in owner_client.get(sources_page).content.decode()
+    )
+
+    Source.objects.filter(pk=source.pk).update(auth_status=Source.AUTH_FAILING)
+    assert "can no longer sign in" in owner_client.get(sources_page).content.decode()
+
+    Source.objects.filter(pk=source.pk).update(enabled=False)
+    assert (
+        "can no longer sign in" not in owner_client.get(sources_page).content.decode()
+    )

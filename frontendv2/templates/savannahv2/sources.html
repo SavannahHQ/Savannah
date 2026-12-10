@@ -7,6 +7,16 @@
 
 {% block page_title %} | {{view.community.name}} Sources{% endblock %}
 
+{% block page_alerts %}
+          {% with failing=view.failing_auth_count %}
+          {% if failing %}
+          <div class="alerts">
+              <div class="m-3 alert alert-warning"><i class="fas fa-exclamation-triangle"></i> {% if failing == 1 %}One source{% else %}{{ failing }} sources{% endif %} can no longer sign in, so {% if failing == 1 %}its{% else %}their{% endif %} imports have stopped. See <a href="{% url 'source_auth' view.community.id %}">source sign-ins</a>.</div>
+          </div>
+          {% endif %}
+          {% endwith %}
+{% endblock %}
+
 {% block page_content %}
 
           {% if view.community.source_set.all.count > 1 %}
@@ -42,6 +52,7 @@
                 <div class="card-header py-3 d-flex flex-row align-items-center justify-content-between">
                   <h6 class="m-0 font-weight-bold text-primary">Sources</h6>
                   <div class="dropdown no-arrow">
+                    <a class="m-0 btn btn-sm btn-primary" href="{% url 'source_auth' view.community.id %}"><i class="fas fa-key"></i> Sign-ins</a>
                     <button class="m-0 btn btn-sm btn-success text-white dropdown-toggle" type="button" id="dropdownMenuButton" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false"><i class="fas fa-plus"></i> Add</button>
                     <div class="dropdown-menu animated--fade-in" aria-labelledby="dropdownMenuButton">
                         {% for plugin in view.available_plugins %}

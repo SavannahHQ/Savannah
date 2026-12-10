@@ -1,0 +1,80 @@
+{% extends "savannahv2/base.html"%}
+{% load static humanize %}
+
+{% block page_title %} | {{view.community.name}} Source sign-ins{% endblock %}
+
+{% block page_content %}
+          <!-- Page Heading -->
+          <div class="d-sm-flex align-items-center justify-content-between mb-4">
+            <h1 class="h3 mb-0 text-gray-800">Source sign-ins</h1>
+            <a class="btn btn-sm btn-primary" href="{% url 'sources' view.community.id %}"><i class="fas fa-database"></i> Sources</a>
+          </div>
+
+          <p>Savannah signs in to each service to import your community's activity. When a service stops accepting that sign-in, imports from it stop until it is fixed.</p>
+
+          <div class="row">
+            <div class="col-lg-12 mb-12">
+              <div class="card shadow mb-4">
+                <div class="card-header py-3">
+                  <h6 class="m-0 font-weight-bold text-primary">Sign-in status</h6>
+                </div>
+                <div class="card-body p-0">
+                <div class="table-responsive">
+                <form class="inline-form" action="{% url 'source_auth' view.community.id %}" method="POST">
+                {% csrf_token %}
+                <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Source</th>
+                    <th scope="col">Connector</th>
+                    <th scope="col">Sign-in</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Last checked</th>
+                    <th scope="col">Last import</th>
+                    <th scope="col">Problem</th>
+                    <th class="text-center" scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                {% for source in view.all_sources %}
+                <tr>
+                  <td>
+                    <a href="{% url 'channels' view.community.id source.id %}"><i class="{{source.icon_name}}"></i> {{ source.name }}</a>
+                    {% if not source.enabled %}<span class="badge badge-secondary">Disabled</span>{% endif %}
+                  </td>
+                  <td>{{ source.connector_name }}</td>
+                  <td>{{ source.auth_kind_name }}</td>
+                  <td>
+                    {% if not source.can_check_auth %}
+                    <span class="badge badge-light">Not needed</span>
+                    {% elif source.auth_status == "ok" %}
+                    <span class="badge badge-success">{{ source.get_auth_status_display }}</span>
+                    {% elif source.auth_status == "failing" %}
+                    <span class="badge badge-danger">{{ source.get_auth_status_display }}</span>
+                    {% else %}
+                    <span class="badge badge-secondary">{{ source.get_auth_status_display }}</span>
+                    {% endif %}
+                  </td>
+                  <td class="text-nowrap">{% if source.auth_checked %}{{ source.auth_checked|naturaltime }}{% else %}-{% endif %}</td>
+                  <td class="text-nowrap">{% if source.last_channel_import %}{{ source.last_channel_import|naturaltime }}{% else %}-{% endif %}</td>
+                  <td>{{ source.auth_error|default:"" }}</td>
+                  <td class="text-center text-nowrap">
+                    {% if source.can_check_auth %}
+                    <button class="btn btn-primary btn-sm" type="submit" name="check_source" value="{{source.id}}" title="Check the sign-in now"><i class="fas fa-sync-alt"></i> Check now</button>
+                    {% endif %}
+                  </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="8">This community has no sources yet.</td></tr>
+                {% endfor %}
+                </tbody>
+                </table>
+                </form>
+                </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- /.container-fluid -->
+{% endblock %}

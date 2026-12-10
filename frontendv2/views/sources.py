@@ -6,11 +6,14 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import F, Q, Count, Max, fields
 from django.db.models.fields.related import RelatedField
 from django.contrib import messages
-from django.http import JsonResponse
+from django.http import JsonResponse, Http404
+from django.utils.html import format_html
+from django.views.decorators.http import require_http_methods
 from django import forms
 
 from corm.models import *
 from corm.connectors import ConnectionManager
+from corm.plugins import AUTH_KIND_NONE, AUTH_KIND_OAUTH, AUTH_KIND_KEY, check_source_auth
 
 from frontendv2.views import SavannahView
 
@@ -32,6 +35,9 @@ class Sources(SavannahView):
        
     def available_plugins(self):
         return sorted(ConnectionManager.CONNECTOR_PLUGINS.values(), key=lambda x: x.get_source_type_name().lower())
+
+    def failing_auth_count(self):
+        return Source.objects.filter(community=self.community, enabled=True, auth_status=Source.AUTH_FAILING).count()
 
     @login_required
     def as_view(request, community_id):
@@ -116,6 +122,67 @@ class Sources(SavannahView):
             nodes.append({"id":'m%s'%member_id, "name":contact.member_name, "link":link, "color":tag_color, "connections":connection_counts.get(member_id, 0)})
                     
         return JsonResponse({"nodes":nodes, "links":links})
+
+AUTH_KIND_NAMES = {
+    AUTH_KIND_OAUTH: "Connected account",
+    AUTH_KIND_KEY: "API key",
+    AUTH_KIND_NONE: "None needed",
+}
+
+
+class SourceAuth(SavannahView):
+    """Whether each of a community's sources can still sign in to its service."""
+    CHECK_INTERVAL = datetime.timedelta(minutes=1)
+
+    def __init__(self, request, community_id):
+        super().__init__(request, community_id)
+        self.active_tab = "sources"
+
+    def _add_sources_message(self):
+        pass
+
+    def all_sources(self):
+        sources = Source.objects.filter(community=self.community).exclude(connector='corm.plugins.null').annotate(last_channel_import=Max('channel__last_import')).order_by('name')
+        for source in sources:
+            source.auth_kind_value = source.auth_kind
+            source.auth_kind_name = AUTH_KIND_NAMES.get(source.auth_kind_value, source.auth_kind_value)
+            source.can_check_auth = source.auth_kind_value != AUTH_KIND_NONE
+        return sources
+
+    def start_check(self, source):
+        """Claim this minute's check of the source; False if it was checked less than a minute ago."""
+        now = datetime.datetime.utcnow()
+        claimed = Source.objects.filter(pk=source.pk).filter(Q(auth_checked__isnull=True) | Q(auth_checked__lte=now - self.CHECK_INTERVAL)).update(auth_checked=now)
+        return claimed == 1
+
+    def check_now(self, request):
+        try:
+            source_id = int(request.POST.get('check_source', ''))
+        except ValueError:
+            raise Http404("No such source")
+        source = get_object_or_404(Source, id=source_id, community=self.community)
+        if source.auth_kind == AUTH_KIND_NONE:
+            messages.info(request, format_html("<b>{}</b> does not need to sign in.", source.name))
+        elif not self.start_check(source):
+            messages.info(request, format_html("<b>{}</b> was checked less than a minute ago. Try again shortly.", source.name))
+        else:
+            result = check_source_auth(source)
+            if result.ok is True:
+                messages.success(request, format_html("The sign-in for <b>{}</b> is working.", source.name))
+            elif result.ok is False:
+                messages.error(request, format_html("The sign-in for <b>{}</b> is failing: {}", source.name, result.reason))
+            else:
+                messages.warning(request, format_html("Savannah could not check <b>{}</b>: {}", source.name, result.reason))
+        return redirect('source_auth', community_id=self.community.id)
+
+    @login_required
+    @require_http_methods(["GET", "POST"])
+    def as_view(request, community_id):
+        view = SourceAuth(request, community_id)
+        if request.method == "POST" and 'check_source' in request.POST:
+            return view.check_now(request)
+        return render(request, "savannahv2/source_auth.html", view.context)
+
 
 @login_required
 def add_source(request, community_id, connector):
