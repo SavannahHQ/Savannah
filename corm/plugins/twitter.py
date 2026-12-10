@@ -12,7 +12,9 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, AuthCheck
+from corm.plugins.exceptions import AuthenticationFailed
+from oauthlib.oauth2 import OAuth2Error
 from corm.models import *
 from frontendv2.views import SavannahView
 
@@ -81,7 +83,7 @@ def refresh_auth(source):
     try:
         user_cred = UserAuthCredentials.objects.get(connector='corm.plugins.twitter', auth_id=source.auth_id, auth_secret=source.auth_secret, auth_refresh__isnull=False)
     except UserAuthCredentials.DoesNotExist:
-        raise RuntimeError("Unable to refresh accesss token: Unknown credentials")
+        raise AuthenticationFailed("Savannah has no renewable sign-in for this source")
         
     try:
         client_id = settings.TWITTER_CLIENT_ID
@@ -94,6 +96,8 @@ def refresh_auth(source):
         user_cred.save()
         source.auth_secret = new_token.get('access_token')
         source.save()
+    except OAuth2Error:
+        raise AuthenticationFailed("The service would not renew the sign-in")
     except Exception as e:
         raise RuntimeError("Unable to refresh accesss token: %s" % e)
 
@@ -131,6 +135,16 @@ class TwitterPlugin(BasePlugin):
 
     def get_source_importer(self, source):
         return TwitterImporter(source)
+
+    def get_auth_kind(self):
+        return AUTH_KIND_OAUTH
+
+    def check_auth(self, source):
+        try:
+            source = refresh_auth(source)
+        except AuthenticationFailed as e:
+            return AuthCheck.rejected(e.reason)
+        return self.auth_check_request(TWITTER_ME_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
 
     def search_channels(self, source, text):
         source = refresh_auth(source)
@@ -222,6 +236,7 @@ class TwitterImporter(PluginImporter):
         if user_id in self._users:
             return self._users[user_id]
         resp = requests.get(TWITTER_USER_LOOKUP, params={'usernames': user_id}, headers={'Authorization': 'Bearer %s' % self.source.auth_secret})
+        self.check_sign_in(resp)
         if resp.status_code == 200:
             data = resp.json()
             if 'data' in data:

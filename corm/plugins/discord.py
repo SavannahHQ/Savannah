@@ -1,4 +1,4 @@
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH
 import datetime
 import re
 import pytz
@@ -183,6 +183,13 @@ class DiscordPlugin(BasePlugin):
 
     def get_source_importer(self, source):
         return DiscordImporter(source)
+
+    def get_auth_kind(self):
+        return AUTH_KIND_OAUTH
+
+    def check_auth(self, source):
+        # The source signs in as Savannah's bot, which must still be in the server.
+        return self.auth_check_request(DISCORD_GUILD_URL % {'guild': source.auth_id}, headers={'Authorization': f'Bot {source.auth_secret}'})
 
     def get_channels(self, source):
         channels = []

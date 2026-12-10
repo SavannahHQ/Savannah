@@ -8,7 +8,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH
 from corm.models import *
 from frontendv2.views import SavannahView
 
@@ -17,6 +17,7 @@ GITLAB_TIMESTAMP = '%Y-%m-%dT%H:%M:%S.%fZ'
 AUTHORIZATION_BASE_URL = 'https://gitlab.com/oauth/authorize'
 TOKEN_URL = 'https://gitlab.com/oauth/token'
 GITLAB_OWNER_GROUPS_URL = 'https://gitlab.com/api/v4/groups?min_access_level=10'
+GITLAB_SELF_URL = '/api/v4/user'
 GITLAB_GROUP_URL = '/api/v4/groups/%(group_id)s'
 GITLAB_GROUP_PROJECTS_URL = '/api/v4/groups/%(group_id)s/projects?include_subgroups=true'
 GITLAB_ISSUES_URL = '/api/v4/projects/%(project_id)s/issues?order_by=updated_at&updated_after=%(updated_after)s'
@@ -166,6 +167,12 @@ class GitlabPlugin(BasePlugin):
 
     def get_source_importer(self, source):
         return GitlabImporter(source)
+
+    def get_auth_kind(self):
+        return AUTH_KIND_OAUTH
+
+    def check_auth(self, source):
+        return self.auth_check_request(source.server + GITLAB_SELF_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
 
     def get_channels(self, source):
         channels = []

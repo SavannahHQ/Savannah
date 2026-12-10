@@ -9,13 +9,14 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH
 from corm.models import *
 from frontendv2.views import SavannahView
 
 AUTHORIZATION_BASE_URL = 'https://secure.meetup.com/oauth2/authorize'
 TOKEN_URL = 'https://secure.meetup.com/oauth2/access'
 MEETUP_API_ROOT = 'https://api.meetup.com/gql'
+MEETUP_SELF_ID_QUERY = 'query { self { id } }'
 MEETUP_SELF_QUERY = '{"query": "query { self { id name isAdmin memberships{ pageInfo { endCursor } edges{ node{id name isPrivate isOrganizer proNetwork{ id name } } } } } }"}'
 MEETUP_SELF_QUERY_PAGED = '{"query": "query($cursor: String!) { self { id name isAdmin memberships(input: {after: $cursor}) { pageInfo { endCursor } edges{ node{id name isPrivate isOrganizer proNetwork{ id name } } } } } }", "variables": {"cursor": "%s"} }'
 MEETUP_MEMBERS_QUERY = 'query($groupId: ID) {group(id: $groupId) { name memberships { count pageInfo { endCursor } edges { node { id name email joinTime } } } } }'
@@ -199,6 +200,13 @@ class MeetupPlugin(BasePlugin):
     def get_source_importer(self, source):
         return MeetupImporter(source)
 
+    def get_auth_kind(self):
+        return AUTH_KIND_OAUTH
+
+    def check_auth(self, source):
+        headers = {'Authorization': f'Bearer {source.auth_secret}', 'Content-Type': 'application/json'}
+        return self.auth_check_request(MEETUP_API_ROOT, method='POST', headers=headers, data=json.dumps({'query': MEETUP_SELF_ID_QUERY}))
+
     def get_channels(self, source):
         # TODO: Find a better way to distinguish ProNetwork ids from Group ids
         if len(source.auth_id) > 10:
@@ -277,7 +285,9 @@ class MeetupImporter(PluginImporter):
             "variables": variables
         })
         print("API Call: %s" % data)
-        return requests.post(MEETUP_API_ROOT, data=data, headers=self.API_HEADERS)
+        resp = requests.post(MEETUP_API_ROOT, data=data, headers=self.API_HEADERS)
+        self.check_sign_in(resp)
+        return resp
 
     # def update_identity(self, identity):
     #     resp = self.api_call(MEETUP_USER_URL%{'username':identity.detail})

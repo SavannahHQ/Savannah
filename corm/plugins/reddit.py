@@ -1,4 +1,6 @@
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, AuthCheck
+from corm.plugins.exceptions import AuthenticationFailed
+from oauthlib.oauth2 import OAuth2Error
 from time import sleep
 import datetime
 import re
@@ -29,6 +31,7 @@ TOKEN_URL = 'https://www.reddit.com/api/v1/access_token'
 REFRESH_URL = 'https://www.reddit.com/api/v1/access_token'
 
 IDENTITY_URL = 'https://www.reddit.com/api/v1/me'
+OAUTH_IDENTITY_URL = 'https://oauth.reddit.com/api/v1/me'
 SUBREDDITS_DEFAULT_URL = 'https://oauth.reddit.com/subreddits/default'
 SUBREDDITS_SEARCH_URL = 'https://oauth.reddit.com/subreddits/search'
 
@@ -91,7 +94,7 @@ def refresh_auth(source):
     try:
         user_cred = UserAuthCredentials.objects.get(connector='corm.plugins.reddit', auth_secret=source.auth_secret, auth_refresh__isnull=False)
     except UserAuthCredentials.DoesNotExist:
-        raise RuntimeError("Unable to refresh accesss token: Unknown credentials")
+        raise AuthenticationFailed("Savannah has no renewable sign-in for this source")
         
     try:
         client_id = settings.REDDIT_CLIENT_ID
@@ -106,6 +109,8 @@ def refresh_auth(source):
         user_cred.save()
         source.auth_secret = new_token.get('access_token')
         source.save()
+    except OAuth2Error:
+        raise AuthenticationFailed("The service would not renew the sign-in")
     except Exception as e:
         raise RuntimeError("Unable to refresh accesss token: %s" % e)
 
@@ -140,6 +145,17 @@ class RedditPlugin(BasePlugin):
 
     def get_source_importer(self, source):
         return RedditImporter(source)
+
+    def get_auth_kind(self):
+        return AUTH_KIND_OAUTH
+
+    def check_auth(self, source):
+        try:
+            source = refresh_auth(source)
+        except AuthenticationFailed as e:
+            return AuthCheck.rejected(e.reason)
+        headers = {'User-Agent': user_agent(), 'Authorization': f'bearer {source.auth_secret}'}
+        return self.auth_check_request(OAUTH_IDENTITY_URL, headers=headers)
 
     def search_channels(self, source, search):
         return self.get_channels(source, search)

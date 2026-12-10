@@ -11,7 +11,7 @@ from django import forms
 from django.shortcuts import redirect, get_object_or_404, reverse, render
 from django.urls import path
 
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_NONE
 from corm.models import Community, Source, ContributionType, Contribution
 from frontendv2.views import SavannahView
 
@@ -91,6 +91,10 @@ class RssPlugin(BasePlugin):
 
     def get_source_importer(self, source):
         return RssImporter(source)
+
+    def get_auth_kind(self):
+        # A public feed: there is no sign-in, so check_auth passes without a request.
+        return AUTH_KIND_NONE
 
     def get_channels(self, source):
         channels = []

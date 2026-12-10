@@ -1,4 +1,5 @@
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in
+from corm.plugins.exceptions import AuthenticationFailed
 import datetime
 import re
 import json
@@ -62,6 +63,26 @@ THREAD_URL = 'https://slack.com/api/conversations.replies?channel=%(channel)s&ts
 USER_PROFILE_URL = 'https://slack.com/api/users.info?user=%(user)s'
 USERS_LIST = 'https://slack.com/api/users.list?cursor=%(cursor)s'
 TEAM_INFO = 'https://slack.com/api/team.info?team=%(team_id)s'
+AUTH_TEST_URL = 'https://slack.com/api/auth.test'
+
+# Slack answers 200 with ok false and one of these errors when a token can no longer
+# be used: https://api.slack.com/methods/auth.test#errors
+REVOKED_TOKEN_ERRORS = {'invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive'}
+
+
+def slack_answer(resp):
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def slack_rejects_sign_in(resp):
+    if answer_rejects_sign_in(resp):
+        return True
+    data = slack_answer(resp) if resp.status_code == 200 else None
+    return data is not None and data.get('ok') is False and data.get('error') in REVOKED_TOKEN_ERRORS
 
 def authenticate(request):
     community = get_object_or_404(Community, id=request.session.get('community'))
@@ -239,6 +260,19 @@ class SlackPlugin(BasePlugin):
     def get_source_importer(self, source):
         return SlackImporter(source)
 
+    def get_auth_kind(self):
+        return AUTH_KIND_OAUTH
+
+    def rejects_sign_in(self, resp):
+        return slack_rejects_sign_in(resp)
+
+    def accepts_sign_in(self, resp):
+        data = slack_answer(resp) if resp.status_code == 200 else None
+        return data is not None and data.get('ok') is True
+
+    def check_auth(self, source):
+        return self.auth_check_request(AUTH_TEST_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
+
     def get_channels(self, source):
         channels = []
         cursor = ''
@@ -302,6 +336,9 @@ class SlackImporter(PluginImporter):
     def api_call(self, path):
         return self.api_request(path, headers=self.API_HEADERS)
 
+    def rejects_sign_in(self, resp):
+        return slack_rejects_sign_in(resp)
+
     def update_source(self):
         # Update workspace domain
         try:
@@ -317,6 +354,8 @@ class SlackImporter(PluginImporter):
             else:
                 print("Error updating Slack workspace data")
                 print(resp.content)
+        except AuthenticationFailed:
+            raise
         except Exception as e:
             print("Failed to update Slack workspace data")
             print(e)

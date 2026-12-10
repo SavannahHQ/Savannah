@@ -1,4 +1,6 @@
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, AuthCheck
+from corm.plugins.exceptions import AuthenticationFailed as SignInFailed
+from oauthlib.oauth2 import OAuth2Error
 import datetime
 import re
 import pytz
@@ -29,6 +31,7 @@ QUERY_URL = '/services/data/v51.0/query/'
 CHANNELS_URL = '/services/data/v51.0/limits/recordCount'
 ACCOUNTS_URL = '/services/data/v51.0/sobjects/Account'
 CONTACTS_URL = '/services/data/v51.0/sobjects/Contact'
+USERINFO_URL = '/services/oauth2/userinfo'
 CREDENTIALS_URL = '/services/data/v52.0/tooling/sobjects/NamedCredential'
 
 class SalesforceAuthentication(BaseAuthentication):
@@ -370,7 +373,7 @@ def refresh_auth(source):
     try:
         user_cred = UserAuthCredentials.objects.get(connector='corm.plugins.salesforce', auth_secret=source.auth_secret, auth_refresh__isnull=False)
     except UserAuthCredentials.DoesNotExist:
-        raise RuntimeError("Unable to refresh accesss token: Unknown credentials")
+        raise SignInFailed("Savannah has no renewable sign-in for this source")
         
     try:
         client_id = settings.SALESFORCE_CLIENT_ID
@@ -382,6 +385,8 @@ def refresh_auth(source):
         user_cred.save()
         source.auth_secret = new_token.get('access_token')
         source.save()
+    except OAuth2Error:
+        raise SignInFailed("The service would not renew the sign-in")
     except Exception as e:
         raise RuntimeError("Failed to refresh accesss token: %s" % e)
 
@@ -412,6 +417,16 @@ class SalesforcePlugin(BasePlugin):
 
     def get_source_importer(self, source):
         return SalesforceImporter(source)
+
+    def get_auth_kind(self):
+        return AUTH_KIND_OAUTH
+
+    def check_auth(self, source):
+        try:
+            source = refresh_auth(source)
+        except SignInFailed as e:
+            return AuthCheck.rejected(e.reason)
+        return self.auth_check_request(source.server + USERINFO_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
 
     def get_channels(self, source):
         channels = [{

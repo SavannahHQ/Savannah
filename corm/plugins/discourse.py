@@ -7,7 +7,7 @@ from django.urls import path
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.debug import sensitive_post_parameters
 
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_KEY, answer_rejects_sign_in
 from corm.models import Community, Source, Contribution, ContributionType
 from frontendv2.views import SavannahView
 
@@ -18,6 +18,22 @@ DISCOURSE_POSTS_URL = '/t/%(id)s.json?print=true'
 DISCOURSE_POST_URL = '/t/%(id)s/posts.json?'
 DISCOURSE_CATEGORIES_URL = '/categories.json'
 DISCOURSE_CATEGORY_URL = '/c/%(id)s/show.json'
+
+
+def discourse_rejects_sign_in(resp):
+    """Discourse answers a wrong API key or username with 403 and says so."""
+    if answer_rejects_sign_in(resp):
+        return True
+    if resp.status_code != 403:
+        return False
+    try:
+        data = resp.json()
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    return any('API username or key is invalid' in str(error) for error in data.get('errors') or [])
+
 
 class DiscourseForm(forms.ModelForm):
     class Meta:
@@ -94,6 +110,16 @@ class DiscoursePlugin(BasePlugin):
     def get_source_importer(self, source):
         return DiscourseImporter(source)
 
+    def get_auth_kind(self):
+        return AUTH_KIND_KEY
+
+    def rejects_sign_in(self, resp):
+        return discourse_rejects_sign_in(resp)
+
+    def check_auth(self, source):
+        headers = {'Api-Key': source.auth_secret, 'Api-Username': source.auth_id}
+        return self.auth_check_request(source.server.rstrip('/') + DISCOURSE_USER_URL % {'username': source.auth_id}, headers=headers)
+
     def get_channels(self, source):
         importer = DiscourseImporter(source)
         channels = []
@@ -153,6 +179,9 @@ class DiscourseImporter(PluginImporter):
             source_id=source.id,
             name="Feedback",
         )
+
+    def rejects_sign_in(self, resp):
+        return discourse_rejects_sign_in(resp)
 
     def update_identity(self, identity):
         resp = self.api_call(DISCOURSE_USER_URL % {'username':identity.detail})

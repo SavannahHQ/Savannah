@@ -8,7 +8,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH
 from corm.models import *
 from frontendv2.views import SavannahView
 
@@ -177,6 +177,12 @@ class GithubPlugin(BasePlugin):
 
     def get_source_importer(self, source):
         return GithubImporter(source)
+
+    def get_auth_kind(self):
+        return AUTH_KIND_OAUTH
+
+    def check_auth(self, source):
+        return self.auth_check_request(GITHUB_SELF_URL, headers={'Authorization': f'token {source.auth_secret}'})
 
     def get_channels(self, source):
         channels = []

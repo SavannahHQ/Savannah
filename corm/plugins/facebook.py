@@ -8,13 +8,14 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in
 from corm.models import *
 from frontendv2.views import SavannahView
 
 FACEBOOK_API_VERSION = 'v17.0'
 FACEBOOK_API_ROOT = 'https://graph.facebook.com/%s' % FACEBOOK_API_VERSION
 FACEBOOK_SELF_URL = FACEBOOK_API_ROOT + '/me?fields=id,name,groups{name,administrator,member_count}'
+FACEBOOK_ME_URL = FACEBOOK_API_ROOT + '/me'
 FACEBOOK_GROUP_FEED = FACEBOOK_API_ROOT + '/%s/feed?fields=message,created_time,updated_time,from,source,link,type,comments'
 FACEBOOK_PROFILE_URL = FACEBOOK_API_ROOT + '/%s?fields=name,link,picture'
 FACEBOOK_GROUP_EVENTS = FACEBOOK_API_ROOT + '/%s/events?fields=name,description,owner,start_time,end_time,is_draft,is_canceled'
@@ -22,6 +23,24 @@ FACEBOOK_TIMESTAMP = '%Y-%m-%dT%H:%M:%S%z'
 
 AUTHORIZATION_BASE_URL = 'https://www.facebook.com/%s/dialog/oauth' % FACEBOOK_API_VERSION
 TOKEN_URL = 'https://graph.facebook.com/%s/oauth/access_token' % FACEBOOK_API_VERSION
+
+# Graph API error codes for an access token that is no longer valid.
+FACEBOOK_INVALID_TOKEN_CODES = (102, 190)
+
+
+def facebook_rejects_sign_in(resp):
+    """Facebook answers an expired or revoked token with error code 190, usually as a 400."""
+    if answer_rejects_sign_in(resp):
+        return True
+    if resp.status_code not in (400, 403):
+        return False
+    try:
+        data = resp.json()
+    except ValueError:
+        return False
+    error = data.get('error') if isinstance(data, dict) else None
+    return isinstance(error, dict) and error.get('code') in FACEBOOK_INVALID_TOKEN_CODES
+
 
 class FacebookOrgForm(forms.ModelForm):
     class Meta:
@@ -170,6 +189,15 @@ class FacebookPlugin(BasePlugin):
     def get_source_importer(self, source):
         return FacebookImporter(source)
 
+    def get_auth_kind(self):
+        return AUTH_KIND_OAUTH
+
+    def rejects_sign_in(self, resp):
+        return facebook_rejects_sign_in(resp)
+
+    def check_auth(self, source):
+        return self.auth_check_request(FACEBOOK_ME_URL, params={'fields': 'id', 'access_token': source.auth_secret})
+
     def get_channels(self, source):
         channels = [
             {'id': source.auth_id, 'name': source.name, 'topic': 'Members, discussions and events', 'count':10},
@@ -201,6 +229,9 @@ class FacebookImporter(PluginImporter):
 
     def api_call(self, path):
         return self.api_request(path, headers=self.API_PARAMS, params={'access_token': self.source.auth_secret})
+
+    def rejects_sign_in(self, resp):
+        return facebook_rejects_sign_in(resp)
 
     def update_identity(self, identity):
         resp = self.api_call(FACEBOOK_PROFILE_URL % identity.origin_id)

@@ -3,7 +3,7 @@ import re
 from time import sleep
 
 from corm.models import *
-from corm.plugins import BasePlugin, PluginImporter
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in
 from frontendv2.views import SavannahView
 
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -18,6 +18,7 @@ import requests
 API_BASE_PATH = 'https://api.stackexchange.com'
 AUTHORIZATION_BASE_URL = 'https://stackexchange.com/oauth'
 TOKEN_URL = 'https://stackexchange.com/oauth/access_token'
+SELF_URL = '/2.2/me'
 SELF_SITES_URL = '/2.2/me/associated?key=%(access_key)s&access_token=%(access_token)s'
 SITE_TAGS_URL = '/2.2/me/tags?site=%(site)s&key=%(access_key)s&access_token=%(access_token)s'
 SITE_ALL_TAGS_URL = '/2.2/tags?site=%(site)s&key=%(access_key)s&access_token=%(access_token)s'
@@ -25,6 +26,23 @@ SITE_SEARCH_TAGS_URL = '/2.2/tags?inname=%(search)s&site=%(site)s&key=%(access_k
 SITE_QUESTIONS_URL = '/2.2/questions/?order=desc&sort=activity&filter=withbody&min=%(from_date)s&tagged=%(tag)s&page=%(page)s'
 SITE_ANSWERS_URL = '/2.2/questions/%(question_id)s/answers?order=desc&sort=activity&filter=withbody&min=%(from_date)s&page=%(page)s'
 SITE_COMMENTS_URL = '/2.2/posts/%(question_id)s/comments?order=desc&sort=creation&filter=withbody&min=%(from_date)s&page=%(page)s'
+
+# Stack Exchange names these errors when the access token cannot be used:
+# https://api.stackexchange.com/docs/error-handling
+REVOKED_TOKEN_ERRORS = {'access_token_required', 'invalid_access_token', 'access_denied', 'access_token_compromised'}
+
+
+def stackexchange_rejects_sign_in(resp):
+    if answer_rejects_sign_in(resp):
+        return True
+    if not 400 <= resp.status_code < 500:
+        return False
+    try:
+        data = resp.json()
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get('error_name') in REVOKED_TOKEN_ERRORS
+
 
 class StackExchangeSiteForm(forms.ModelForm):
     class Meta:
@@ -178,6 +196,20 @@ class StackExchangePlugin(BasePlugin):
     def get_source_importer(self, source):
         return StackExchangeImporter(source)
 
+    def get_auth_kind(self):
+        return AUTH_KIND_OAUTH
+
+    def rejects_sign_in(self, resp):
+        return stackexchange_rejects_sign_in(resp)
+
+    def check_auth(self, source):
+        params = {
+            'site': source.auth_id,
+            'key': getattr(settings, 'STACKEXCHANGE_CLIENT_KEY', None),
+            'access_token': source.auth_secret,
+        }
+        return self.auth_check_request(API_BASE_PATH + SELF_URL, params=params)
+
     def search_channels(self, source, text):
         channels = []
         # popular tags
@@ -250,6 +282,9 @@ class StackExchangeImporter(PluginImporter):
 
     def strptime(self, dtimestamp):
         return datetime.datetime.fromtimestamp(dtimestamp)
+
+    def rejects_sign_in(self, resp):
+        return stackexchange_rejects_sign_in(resp)
 
     def api_call(self, path):
         full_path = API_BASE_PATH + path
