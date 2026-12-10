@@ -3,6 +3,7 @@ import datetime
 import re
 import string
 from corm.models import Contact, Community, Source, ConnectionManager
+from corm.plugins import AuthenticationFailed
 
 class Command(BaseCommand):
     help = 'Import Identity details from their Source'
@@ -37,15 +38,23 @@ class Command(BaseCommand):
 
       print("Updating info from %s identities" % identities.count())
       importer_cache = {}
+      signed_out = set()
       for ident in identities:
           if ident.source.connector not in ConnectionManager.CONNECTOR_PLUGINS:
             continue
+          if ident.source_id in signed_out:
+            continue
 
-          if ident.source.id in importer_cache:
-              importer = importer_cache[ident.source.id]
-          else:
-              plugin = ConnectionManager.CONNECTOR_PLUGINS[ident.source.connector]
-              importer = plugin.get_source_importer(ident.source)
-              importer.verbosity = verbosity
-              importer_cache[ident.source.id] = importer
-          importer.update_identity(ident)
+          importer = importer_cache.get(ident.source.id)
+          plugin = ConnectionManager.CONNECTOR_PLUGINS[ident.source.connector]
+          try:
+              if importer is None:
+                  importer = plugin.get_source_importer(ident.source)
+                  importer.verbosity = verbosity
+                  importer_cache[ident.source.id] = importer
+              importer.update_identity(ident)
+          except AuthenticationFailed as e:
+              # The rest of this source's identities would be refused too.
+              signed_out.add(ident.source_id)
+              ident.source.record_auth(False, e.message)
+              print(f"Stopped updating identities from {ident.source}: {e}")

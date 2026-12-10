@@ -6,6 +6,7 @@ import requests
 from time import sleep
 from corm.models import Community, Source, Member, Contact, Channel, Conversation
 from corm.connectors import ConnectionManager
+from corm.plugins import AuthenticationFailed
 from pid.decorator import pidfile
 
 class Command(BaseCommand):
@@ -85,6 +86,13 @@ class Command(BaseCommand):
                 importer.verbosity = verbosity
                 importer.debug = debug
                 importer.full_import = full_import
+            except AuthenticationFailed as e:
+                source.record_auth(False, e.message)
+                print(f"Failed to import Source {source}: {e}")
+                if new_only:
+                    source.first_import = None
+                    source.save()
+                continue
             except Exception as e:
                 print("Failed to import Source %s: %s" % (source, e))
                 if new_only:

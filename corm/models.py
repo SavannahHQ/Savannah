@@ -825,10 +825,42 @@ class Source(models.Model):
     import_failed_attempts = models.SmallIntegerField(default=0)
     import_failed_message = models.CharField(max_length=256, null=True, blank=True)
 
+    AUTH_UNKNOWN = "unknown"
+    AUTH_OK = "ok"
+    AUTH_FAILING = "failing"
+    AUTH_STATUS_CHOICES = [
+        (AUTH_UNKNOWN, "Not checked yet"),
+        (AUTH_OK, "Working"),
+        (AUTH_FAILING, "Failing"),
+    ]
+    AUTH_ERROR_LENGTH = 200
+    auth_status = models.CharField(max_length=16, choices=AUTH_STATUS_CHOICES, default=AUTH_UNKNOWN)
+    auth_checked = models.DateTimeField(null=True, blank=True)
+    # A short, fixed description of why signing in failed. Never a token, a header or
+    # a service's own answer.
+    auth_error = models.CharField(max_length=AUTH_ERROR_LENGTH, null=True, blank=True)
+
     @property
     def import_failed(self):
         return self.import_failed_attempts > 0
-        
+
+    def record_auth(self, ok, reason=None):
+        """Store the outcome of a sign-in: True works, False failing, None could not tell."""
+        self.auth_checked = datetime.datetime.utcnow()
+        if ok is True:
+            self.auth_status = self.AUTH_OK
+            self.auth_error = None
+        else:
+            if ok is False:
+                self.auth_status = self.AUTH_FAILING
+            self.auth_error = (reason or "")[:self.AUTH_ERROR_LENGTH] or None
+        self.save(update_fields=["auth_status", "auth_checked", "auth_error"])
+
+    @property
+    def auth_kind(self):
+        plugin = self.plugin
+        return plugin.get_auth_kind() if plugin is not None else "none"
+
     @property
     def activity_set(self):
         return Contribution.objects.filter(contribution_type__source=self)
