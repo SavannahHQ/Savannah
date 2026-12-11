@@ -556,7 +556,7 @@ def test_an_inconclusive_check_keeps_a_failing_status_and_its_reason(acme, web):
         {"message": "Server error"}, status=502
     )
 
-    outcome, reason = check_source_auth(source)
+    _outcome, reason = check_source_auth(source)
 
     source.refresh_from_db()
     assert "502" in reason
@@ -588,8 +588,8 @@ def test_a_slack_channel_that_cannot_be_found_does_not_stop_the_import(acme, web
     web.responses[("GET", "https://slack.com/api/users.list")] = json_answer(
         {"ok": True, "members": [], "response_metadata": no_more}
     )
-    web.responses[("GET", "https://slack.com/api/conversations.history")] = (
-        json_answer({"ok": False, "error": "channel_not_found"})
+    web.responses[("GET", "https://slack.com/api/conversations.history")] = json_answer(
+        {"ok": False, "error": "channel_not_found"}
     )
 
     SlackImporter(source).run()
