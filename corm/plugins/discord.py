@@ -1,4 +1,4 @@
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source, update_existing_source
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source, update_existing_source, bind_reconnect, requested_reconnect
 import datetime
 import re
 import pytz
@@ -108,7 +108,7 @@ def switch(request):
 
 def authenticate(request):
     community = get_object_or_404(Community, id=request.session['community'])
-    if not community.management.can_add_source() and pending_reconnect(request, "corm.plugins.discord") is None:
+    if not community.management.can_add_source() and requested_reconnect(request, "corm.plugins.discord") is None:
         messages.warning(request, "You have reach your maximum number of Sources. Upgrade your plan to add more.")
         return redirect('sources', community_id=community.id)
 
@@ -124,6 +124,7 @@ def authenticate(request):
 
     # State is used to prevent CSRF, keep this for later.
     request.session['oauth_state'] = state
+    bind_reconnect(request, "corm.plugins.discord")
     request.session['oauth_discord_instance'] = url.scheme + '://' + url.netloc
     return redirect(authorization_url)
 
@@ -141,7 +142,7 @@ def callback(request):
         # Discord sources read with Savannah's bot, added to the server by this sign-in.
         reconnecting = pending_reconnect(request, "corm.plugins.discord")
         if reconnecting is not None:
-            return finish_reconnect(request, reconnecting, settings.DISCORD_BOT_SECRET, account=token['guild']['id'])
+            return finish_reconnect(request, reconnecting, settings.DISCORD_BOT_SECRET, account=token['guild']['id'], account_name=token['guild'].get('name'))
         existing = find_existing_source(Source(community=community, connector="corm.plugins.discord", server=request.session['oauth_discord_instance'], auth_id=token['guild']['id']))
         if existing is not None:
             return update_existing_source(request, existing, settings.DISCORD_BOT_SECRET)

@@ -3,7 +3,7 @@ import re
 from time import sleep
 
 from corm.models import *
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source, bind_reconnect, requested_reconnect
 from frontendv2.views import SavannahView
 
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -127,7 +127,7 @@ class SourceAdd(SavannahView):
 
 def authenticate(request):
     community = get_object_or_404(Community, id=request.session['community'])
-    if not community.management.can_add_source() and pending_reconnect(request, "corm.plugins.stackexchange") is None:
+    if not community.management.can_add_source() and requested_reconnect(request, "corm.plugins.stackexchange") is None:
         messages.warning(request, "You have reach your maximum number of Sources. Upgrade your plan to add more.")
         return redirect('sources', community_id=community.id)
     client_id = settings.STACKEXCHANGE_CLIENT_ID
@@ -142,6 +142,7 @@ def authenticate(request):
 
     # State is used to prevent CSRF, keep this for later.
     request.session['oauth_state'] = state
+    bind_reconnect(request, "corm.plugins.stackexchange")
     request.session['oauth_stackexchange_instance'] = url.scheme + '://' + url.netloc
     return redirect(authorization_url)
 
@@ -211,6 +212,9 @@ class StackExchangePlugin(BasePlugin):
     def get_source_identity_fields(self):
         # The site; the server is filled in later from the site's own address.
         return ('auth_id',)
+
+    # Site names are host names, which ignore case.
+    source_identity_ignores_case = True
 
     def rejects_sign_in(self, resp):
         return stackexchange_rejects_sign_in(resp)

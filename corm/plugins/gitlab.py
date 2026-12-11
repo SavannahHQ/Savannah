@@ -1,6 +1,7 @@
 import datetime
 import re
 import requests
+import urllib.parse
 from requests_oauthlib import OAuth2Session
 from django.conf import settings
 from django.shortcuts import redirect, get_object_or_404, reverse, render
@@ -8,7 +9,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source, bind_reconnect, requested_reconnect
 from corm.models import *
 from frontendv2.views import SavannahView
 
@@ -104,7 +105,7 @@ class SourceAdd(SavannahView):
 
 def authenticate(request):
     community = get_object_or_404(Community, id=request.session['community'])
-    if not community.management.can_add_source() and pending_reconnect(request, "corm.plugins.gitlab") is None:
+    if not community.management.can_add_source() and requested_reconnect(request, "corm.plugins.gitlab") is None:
         messages.warning(request, "You have reach your maximum number of Sources. Upgrade your plan to add more.")
         return redirect('sources', community_id=community.id)
     client_id = settings.GITLAB_CLIENT_ID
@@ -118,6 +119,7 @@ def authenticate(request):
 
     # State is used to prevent CSRF, keep this for later.
     request.session['oauth_state'] = state
+    bind_reconnect(request, "corm.plugins.gitlab")
     return redirect(authorization_url)
 
 
@@ -182,6 +184,14 @@ class GitlabPlugin(BasePlugin):
 
     def check_auth(self, source):
         self.auth_check_request(source.server + GITLAB_SELF_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
+
+    # GitLab group paths ignore case.
+    source_identity_ignores_case = True
+
+    def check_reconnected_auth(self, source):
+        # The source's auth_id is the group whose projects it imports.
+        group = urllib.parse.quote(source.auth_id or '', safe='')
+        self.auth_check_request(source.server + GITLAB_GROUP_URL % {'group_id': group}, headers={'Authorization': f'Bearer {source.auth_secret}'})
 
     def get_channels(self, source):
         channels = []

@@ -14,7 +14,7 @@ from django import forms
 
 from corm.models import *
 from corm.connectors import ConnectionManager
-from corm.plugins import AUTH_KIND_NONE, AUTH_KIND_OAUTH, AUTH_KIND_KEY, check_source_auth, start_reconnect
+from corm.plugins import AUTH_KIND_NONE, AUTH_KIND_OAUTH, AUTH_KIND_KEY, check_source_auth, reconnect_url, start_reconnect
 from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed
 
 from frontendv2.views import SavannahView
@@ -203,7 +203,7 @@ class SourceAuth(SavannahView):
             messages.info(request, format_html("<b>{}</b> cannot be reconnected here.", source.name))
             return redirect('source_auth', community_id=self.community.id)
         start_reconnect(request, source, enable=request.POST.get('enable') == 'yes')
-        return redirect(auth_url)
+        return redirect(reconnect_url(auth_url, source))
 
     def check_now(self, request):
         source = self.posted_source(request, 'check_source')

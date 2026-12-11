@@ -9,7 +9,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source, bind_reconnect
 from corm.models import *
 from frontendv2.views import SavannahView
 
@@ -148,6 +148,7 @@ def authenticate(request):
 
     # State is used to prevent CSRF, keep this for later.
     request.session['oauth_state'] = state
+    bind_reconnect(request, "corm.plugins.meetup")
     return redirect(authorization_url)
 
 

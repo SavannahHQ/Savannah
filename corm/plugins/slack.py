@@ -1,4 +1,4 @@
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source, bind_reconnect
 from corm.plugins.exceptions import AuthenticationFailed
 import datetime
 import re
@@ -94,6 +94,7 @@ def authenticate(request):
 
     # State is used to prevent CSRF, keep this for later.
     request.session['oauth_state'] = state
+    bind_reconnect(request, "corm.plugins.slack")
     request.session['oauth_slack_instance'] = url.scheme + '://' + url.netloc
     return redirect(authorization_url)
 
@@ -117,7 +118,7 @@ def callback(request):
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.slack", server=request.session['oauth_slack_instance'], defaults={"auth_id": authed_user['id'], "auth_secret": user_token})
         reconnecting = pending_reconnect(request, "corm.plugins.slack")
         if reconnecting is not None:
-            return finish_reconnect(request, reconnecting, user_token, account=team['id'])
+            return finish_reconnect(request, reconnecting, user_token, account=team['id'], account_name=team.get('name'))
         existing = find_existing_source(Source(community=community, connector="corm.plugins.slack", auth_id=team['id']))
         if existing is not None:
             return update_existing_source(request, existing, user_token)

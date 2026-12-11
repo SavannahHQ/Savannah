@@ -58,20 +58,23 @@ class SourceAdd(SavannahView):
     @login_required
     def as_view(request):
         view = SourceAdd(request, community_id=request.session['community'])
-        if not view.community.management.can_add_source():
-            messages.warning(request, "You have reach your maximum number of Sources. Upgrade your plan to add more.")
-            return redirect('sources', community_id=view.community.id)
         new_source = Source(community=view.community, connector="corm.plugins.discourse", icon_name="fab fa-discourse")
+        form = None
         if request.method == "POST":
             form = DiscourseForm(data=request.POST, instance=new_source)
+            # A forum the community already has is offered back, even at the plan's limit.
             if form.is_valid():
                 existing = find_existing_source(form.instance)
                 if existing is not None:
                     return offer_existing_source(request, view, existing)
-                # TODO: attempt API call to validate
-                source = form.save()
-                messages.success(request, 'Your Discourse forums have been connected! Pick which categories you want to track from the list below.')
-                return redirect('channels', community_id=view.community.id, source_id=source.id)
+        if not view.community.management.can_add_source():
+            messages.warning(request, "You have reach your maximum number of Sources. Upgrade your plan to add more.")
+            return redirect('sources', community_id=view.community.id)
+        if form is not None and form.is_valid():
+            # TODO: attempt API call to validate
+            source = form.save()
+            messages.success(request, 'Your Discourse forums have been connected! Pick which categories you want to track from the list below.')
+            return redirect('channels', community_id=view.community.id, source_id=source.id)
 
         form = DiscourseForm(instance=new_source)
         context = view.context

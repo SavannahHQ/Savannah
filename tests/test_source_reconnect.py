@@ -4,9 +4,6 @@ import urllib.parse
 import pytest
 from django.contrib.messages import get_messages
 from django.urls import reverse
-
-from corm.models import Source, UserAuthCredentials
-from corm.plugins import RECONNECT_SESSION_KEY
 from test_source_auth import (
     CONNECTOR_CHECKS,
     SALESFORCE_SERVER,
@@ -15,6 +12,9 @@ from test_source_auth import (
     connected_source,
     json_answer,
 )
+
+from corm.models import Source, UserAuthCredentials
+from corm.plugins import RECONNECT_SESSION_KEY
 
 pytestmark = pytest.mark.django_db
 
@@ -121,14 +121,25 @@ def auth_page(community):
     return reverse("source_auth", kwargs={"community_id": community.pk})
 
 
+# After a reconnect, GitHub and GitLab check the organisation or group itself, so a
+# sign-in that cannot see it does not pass as working.
+RECONNECT_CHECKS = {
+    "corm.plugins.github": ("GET", "https://api.github.com/orgs/acme"),
+    "corm.plugins.gitlab": ("GET", "https://gitlab.com/api/v4/groups/acme"),
+}
+
+
+def reconnect_check(connector):
+    return RECONNECT_CHECKS.get(connector, CONNECTOR_CHECKS[connector]["request"])
+
+
 def expect_new_sign_in(connector, web):
     """Answer the code exchange, and the check that follows, with the new token."""
     token_url, answer = OAUTH[connector]["token"]
     web.responses[("POST", token_url)] = answer
     if connector in TOKEN_URLS:
         web.responses[("POST", TOKEN_URLS[connector])] = OAUTH[connector]["token"][1]
-    check = CONNECTOR_CHECKS[connector]
-    web.responses[check["request"]] = check["working"]
+    web.responses[reconnect_check(connector)] = CONNECTOR_CHECKS[connector]["working"]
 
 
 def sign_in_again(client, approval):
@@ -243,7 +254,7 @@ def test_reconnect_with_a_different_workspace_changes_nothing(owner_client, acme
 def test_reconnect_that_the_service_still_refuses_says_so(owner_client, acme, web):
     source = connected_source(acme.community, "corm.plugins.github", web)
     expect_new_sign_in("corm.plugins.github", web)
-    web.responses[("GET", "https://api.github.com/user")] = json_answer(
+    web.responses[RECONNECT_CHECKS["corm.plugins.github"]] = json_answer(
         {"message": "Bad credentials"}, status=401
     )
 
@@ -424,3 +435,150 @@ def test_the_sign_ins_page_never_shows_a_key(owner_client, acme, web):
     assert key_page(source) in page
     assert 'type="password"' in page
     assert TOKEN not in page
+
+
+@pytest.mark.parametrize("connector", sorted(RECONNECT_CHECKS))
+def test_a_reconnect_checks_the_organisation_or_group(
+    owner_client, acme, web, connector
+):
+    source = connected_source(acme.community, connector, web)
+    expect_new_sign_in(connector, web)
+
+    sign_in_again(owner_client, start_reconnect(owner_client, source))
+
+    checks = [(r.method, r.url.partition("?")[0]) for r in web.requests]
+    assert checks[-1] == RECONNECT_CHECKS[connector]
+
+
+def test_a_personal_sign_in_that_cannot_see_the_organisation_is_not_working(
+    owner_client, acme, web
+):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    expect_new_sign_in("corm.plugins.github", web)
+    web.responses[RECONNECT_CHECKS["corm.plugins.github"]] = json_answer(
+        {"message": "Not Found"}, status=404
+    )
+
+    returned = sign_in_again(owner_client, start_reconnect(owner_client, source))
+
+    source.refresh_from_db()
+    assert source.auth_status != Source.AUTH_OK
+    assert "working" not in shown(returned)
+
+
+def test_a_reconnect_names_the_account_it_signed_in_to(owner_client, acme, web):
+    source = connected_source(acme.community, "corm.plugins.slack", web)
+    expect_new_sign_in("corm.plugins.slack", web)
+
+    returned = sign_in_again(owner_client, start_reconnect(owner_client, source))
+
+    assert "as <b>Acme</b>" in shown(returned)
+
+
+def add_page(community, connector):
+    return reverse(
+        "add_source", kwargs={"community_id": community.pk, "connector": connector}
+    )
+
+
+def test_an_abandoned_reconnect_does_not_take_over_the_next_add(
+    owner_client, acme, web
+):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    start_reconnect(owner_client, source)  # and give up on GitHub's page
+    token_url, answer = OAUTH["corm.plugins.github"]["token"]
+    web.responses[("POST", token_url)] = answer
+    web.responses[("GET", "https://api.github.com/user")] = json_answer(
+        {"login": "olivia"}
+    )
+
+    returned = sign_in_again(
+        owner_client, owner_client.get(add_page(acme.community, "corm.plugins.github"))
+    )
+    owner_client.post(reverse("github_add"), {"auth_id": "initech"})
+
+    assert returned["Location"] == reverse("github_add")
+    source.refresh_from_db()
+    assert source.auth_secret == TOKEN
+    added = Source.objects.get(connector="corm.plugins.github", auth_id="initech")
+    assert added.auth_secret == NEW_TOKEN
+
+
+def test_an_abandoned_reconnect_does_not_stop_adding_another_workspace(
+    owner_client, acme, web
+):
+    source = connected_source(acme.community, "corm.plugins.slack", web)
+    Source.objects.filter(pk=source.pk).update(auth_id="T0OTHER")
+    start_reconnect(owner_client, source)  # and give up on Slack's page
+    token_url, answer = OAUTH["corm.plugins.slack"]["token"]
+    web.responses[("POST", token_url)] = answer
+
+    returned = sign_in_again(
+        owner_client, owner_client.get(add_page(acme.community, "corm.plugins.slack"))
+    )
+
+    source.refresh_from_db()
+    assert source.auth_secret == TOKEN
+    assert Source.objects.filter(auth_id="T9TK3CUKW").exists()
+    assert "different" not in shown(returned)
+
+
+def test_a_pending_reconnect_is_not_used_by_another_connector(owner_client, acme, web):
+    github = connected_source(acme.community, "corm.plugins.github", web)
+    start_reconnect(owner_client, github)
+    token_url, answer = OAUTH["corm.plugins.slack"]["token"]
+    web.responses[("POST", token_url)] = answer
+
+    sign_in_again(
+        owner_client, owner_client.get(add_page(acme.community, "corm.plugins.slack"))
+    )
+
+    github.refresh_from_db()
+    assert github.auth_secret == TOKEN
+    assert Source.objects.filter(
+        connector="corm.plugins.slack", auth_id="T9TK3CUKW"
+    ).exists()
+
+
+def at_the_source_limit(community):
+    """Give a community three enabled sources, the limit of a community without a plan."""
+    enabled = community.source_set.filter(enabled=True).exclude(
+        connector="corm.plugins.null"
+    )
+    while enabled.count() < 3:
+        Source.objects.create(
+            community=community, connector="corm.plugins.rss", name="feed"
+        )
+
+
+def reconnect_and_enable_at_the_limit(client, community, web):
+    source = connected_source(community, "corm.plugins.github", web)
+    Source.objects.filter(pk=source.pk).update(enabled=False)
+    at_the_source_limit(community)
+    expect_new_sign_in("corm.plugins.github", web)
+    returned = sign_in_again(client, start_reconnect(client, source, enable="yes"))
+    source.refresh_from_db()
+    return source, returned
+
+
+@pytest.mark.billing_on
+def test_reconnect_and_enable_at_the_plan_limit_leaves_the_source_disabled(
+    globex_client, globex, web
+):
+    source, returned = reconnect_and_enable_at_the_limit(
+        globex_client, globex.community, web
+    )
+
+    assert source.auth_secret == NEW_TOKEN
+    assert not source.enabled
+    assert "left disabled" in shown(returned)
+
+
+@pytest.mark.billing_off
+def test_reconnect_and_enable_without_billing_enables_the_source(
+    globex_client, globex, web
+):
+    source, _ = reconnect_and_enable_at_the_limit(globex_client, globex.community, web)
+
+    assert source.auth_secret == NEW_TOKEN
+    assert source.enabled

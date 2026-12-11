@@ -1,4 +1,4 @@
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source, bind_reconnect
 from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed as SignInFailed
 from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 import datetime
@@ -294,6 +294,7 @@ def authenticate(request):
 
     # State is used to prevent CSRF, keep this for later.
     request.session['oauth_state'] = state
+    bind_reconnect(request, "corm.plugins.salesforce")
     return redirect(authorization_url)
 
 
@@ -351,7 +352,7 @@ def callback(request):
             return finish_reconnect(request, reconnecting, token['access_token'], account=token.get('id'), server=token.get('instance_url'))
         existing = find_existing_source(Source(community=community, connector="corm.plugins.salesforce", auth_id=token.get('id')))
         if existing is not None:
-            return update_existing_source(request, existing, token['access_token'])
+            return update_existing_source(request, existing, token['access_token'], server=token.get('instance_url'))
         source, created = Source.objects.update_or_create(community=community, auth_id=token.get('id'), connector="corm.plugins.salesforce", server=token.get('instance_url'), defaults={'name':'Salesforce', 'icon_name': 'fab fa-salesforce', 'auth_secret': token['access_token']})
         if created:
             source.api_key = new_api_key

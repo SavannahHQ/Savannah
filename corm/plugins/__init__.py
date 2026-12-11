@@ -3,7 +3,7 @@ import logging
 import re
 import subprocess
 import requests
-import urllib
+import urllib.parse
 from importlib import import_module
 from time import sleep
 from corm.models import Member, MemberWatch, Contact, Conversation, Contribution, Participant, ManagerProfile, Event, EventAttendee, Company, SourceGroup, CompanyDomains, Hyperlink, Source
@@ -53,15 +53,19 @@ CHECK_INCONCLUSIVE = 'inconclusive'
 logger = logging.getLogger(__name__)
 
 
-def check_source_auth(source):
+def check_source_auth(source, after_reconnect=False):
     """Check a source's sign-in with its connector and record the outcome on it.
 
     Returns (outcome, reason): outcome is Source.AUTH_OK, Source.AUTH_FAILING or
     CHECK_INCONCLUSIVE, and reason is fixed text, or None when the sign-in works.
+    after_reconnect uses the connector's check for a sign-in that has just been
+    given to the source, which may be stricter.
     """
     plugin = source.plugin
     try:
-        if plugin is not None:
+        if plugin is not None and after_reconnect:
+            plugin.check_reconnected_auth(source)
+        elif plugin is not None:
             plugin.check_auth(source)
     except AuthenticationFailed as e:
         source.record_auth(source.AUTH_FAILING, e.message)
@@ -79,11 +83,14 @@ def check_source_auth(source):
     return CHECK_INCONCLUSIVE, reason
 
 
-# Reconnecting a source: the sign-ins page records which source is being reconnected,
-# the connector's usual sign-in runs, and its callback hands the new sign-in to that
-# source instead of adding a new one.
+# Reconnecting a source: the sign-ins page records which source is being reconnected
+# and sends the manager to the connector's sign-in with ?reconnect=<source id>. That
+# sign-in ties the reconnect to the OAuth state it starts, and only the callback for
+# that same sign-in hands the new token to the source. Any other sign-in with the
+# connector drops the reconnect and adds a source as usual.
 RECONNECT_SESSION_KEY = 'source_reconnect'
 RECONNECT_LIFETIME = datetime.timedelta(minutes=15)
+RECONNECT_PARAMETER = 'reconnect'
 
 
 def user_manages(user, community):
@@ -102,40 +109,85 @@ def start_reconnect(request, source, enable=False):
         'connector': source.connector,
         'enable': bool(enable),
         'expires': (datetime.datetime.utcnow() + RECONNECT_LIFETIME).timestamp(),
+        'state': None,
     }
 
 
-def pending_reconnect(request, connector):
-    """The source a sign-in with this connector should reconnect, or None to add as usual."""
-    pending = request.session.get(RECONNECT_SESSION_KEY)
+def reconnect_url(auth_url, source):
+    """Where to send a manager to sign in again for this source."""
+    return '%s?%s' % (auth_url, urllib.parse.urlencode({RECONNECT_PARAMETER: source.pk}))
+
+
+def _reconnect_source(request, pending, connector):
+    """The source a pending reconnect is for, if it is still current and allowed."""
     if not pending or pending.get('connector') != connector:
         return None
-    source = None
-    if pending.get('expires', 0) > datetime.datetime.utcnow().timestamp() and pending.get('community') == request.session.get('community'):
-        source = Source.objects.filter(pk=pending.get('source'), community_id=pending.get('community'), connector=connector).select_related('community').first()
+    if pending.get('expires', 0) <= datetime.datetime.utcnow().timestamp():
+        return None
+    if pending.get('community') != request.session.get('community'):
+        return None
+    source = Source.objects.filter(pk=pending.get('source'), community_id=pending.get('community'), connector=connector).select_related('community').first()
     if source is None or not user_manages(request.user, source.community):
-        request.session.pop(RECONNECT_SESSION_KEY, None)
         return None
     return source
 
 
-def report_sign_in(request, source, done):
+def requested_reconnect(request, connector):
+    """The source this request to start a sign-in is reconnecting, or None for an ordinary add."""
+    pending = request.session.get(RECONNECT_SESSION_KEY)
+    if not pending or str(pending.get('source')) != request.GET.get(RECONNECT_PARAMETER):
+        return None
+    return _reconnect_source(request, pending, connector)
+
+
+def bind_reconnect(request, connector):
+    """Tie a requested reconnect to the sign-in just started; any other sign-in drops it.
+
+    Call it once the connector has stored the new sign-in's oauth_state.
+    """
+    pending = request.session.get(RECONNECT_SESSION_KEY)
+    if not pending or pending.get('connector') != connector:
+        return
+    if requested_reconnect(request, connector) is None:
+        request.session.pop(RECONNECT_SESSION_KEY, None)
+        return
+    pending['state'] = request.session.get('oauth_state')
+    request.session[RECONNECT_SESSION_KEY] = pending
+
+
+def pending_reconnect(request, connector):
+    """The source this sign-in's callback should reconnect, or None to add as usual."""
+    pending = request.session.get(RECONNECT_SESSION_KEY)
+    if not pending or pending.get('connector') != connector:
+        return None
+    source = None
+    if pending.get('state') and pending.get('state') == request.session.get('oauth_state'):
+        source = _reconnect_source(request, pending, connector)
+    if source is None:
+        request.session.pop(RECONNECT_SESSION_KEY, None)
+    return source
+
+
+def report_sign_in(request, source, done, account_name=None):
     """Check a source's new sign-in and tell the manager how it went."""
-    outcome, reason = check_source_auth(source)
+    outcome, reason = check_source_auth(source, after_reconnect=True)
+    what = format_html("{} <b>{}</b>", done, source.name)
+    if account_name:
+        what = format_html("{} as <b>{}</b>", what, account_name)
     if outcome == Source.AUTH_OK:
-        messages.success(request, format_html("{} <b>{}</b>. Its sign-in is working.", done, source.name))
+        messages.success(request, format_html("{}. Its sign-in is working.", what))
     elif outcome == Source.AUTH_FAILING:
-        messages.error(request, format_html("{} <b>{}</b>, but the service still refuses the sign-in: {}", done, source.name, reason))
+        messages.error(request, format_html("{}, but the service still refuses the sign-in: {}", what, reason))
     else:
-        messages.warning(request, format_html("{} <b>{}</b>. Savannah could not check the sign-in just now: {}", done, source.name, reason))
+        messages.warning(request, format_html("{}. Savannah could not check the sign-in just now: {}", what, reason))
 
 
-def finish_reconnect(request, source, auth_secret, account=None, server=None):
+def finish_reconnect(request, source, auth_secret, account=None, server=None, account_name=None):
     """Give the source being reconnected its new sign-in, then return to the sign-ins page.
 
     account is the workspace, server or account the new sign-in belongs to, for
     connectors whose source is tied to one. A sign-in for a different one changes
-    nothing.
+    nothing. account_name is how to name the signed-in account to the manager.
     """
     pending = request.session.pop(RECONNECT_SESSION_KEY, None) or {}
     page = reverse('source_auth', kwargs={'community_id': source.community_id})
@@ -154,7 +206,7 @@ def finish_reconnect(request, source, auth_secret, account=None, server=None):
         else:
             messages.warning(request, format_html("<b>{}</b> was left disabled because the community has as many sources as its plan allows.", source.name))
     source.save(update_fields=fields)
-    report_sign_in(request, source, "Reconnected")
+    report_sign_in(request, source, "Reconnected", account_name)
     return redirect(page)
 
 
@@ -168,6 +220,7 @@ def find_existing_source(candidate):
     sources = Source.objects.filter(community_id=candidate.community_id, connector=candidate.connector)
     if candidate.pk:
         sources = sources.exclude(pk=candidate.pk)
+    ignores_case = plugin is not None and plugin.source_identity_ignores_case
     for field in fields:
         value = getattr(candidate, field)
         if field == 'server' and value:
@@ -175,6 +228,8 @@ def find_existing_source(candidate):
             sources = sources.filter(Q(server__iexact=server) | Q(server__iexact=server + '/'))
         elif value in (None, ''):
             sources = sources.filter(Q(**{field + '__isnull': True}) | Q(**{field: ''}))
+        elif ignores_case:
+            sources = sources.filter(**{field + '__iexact': value})
         else:
             sources = sources.filter(**{field: value})
     return sources.order_by('pk').first()
@@ -187,10 +242,14 @@ def offer_existing_source(request, view, existing):
     return render(request, 'savannahv2/source_exists.html', context)
 
 
-def update_existing_source(request, existing, auth_secret):
+def update_existing_source(request, existing, auth_secret, server=None):
     """A sign-in for an account the community already has a source for updates that source."""
     existing.auth_secret = auth_secret
-    existing.save(update_fields=['auth_secret'])
+    fields = ['auth_secret']
+    if server and server != existing.server:
+        existing.server = server
+        fields.append('server')
+    existing.save(update_fields=fields)
     messages.info(request, format_html("<b>{}</b> was already connected, so Savannah updated its sign-in instead of adding it again.", existing.name))
     if not existing.enabled:
         messages.info(request, format_html("<b>{}</b> is disabled. Enable it below to start importing from it again.", existing.name))
@@ -263,6 +322,18 @@ class BasePlugin:
     def get_source_identity_fields(self):
         """The Source fields that say which account or organisation a source is for."""
         return ('auth_id', 'server')
+
+    # Whether the service treats the account or organisation name in auth_id
+    # without regard to case. Opaque ids are matched exactly.
+    source_identity_ignores_case = False
+
+    def check_reconnected_auth(self, source):
+        """Check a sign-in that has just been given to the source.
+
+        Connectors whose sign-in belongs to a person can check here that it reaches the
+        organisation the source is for.
+        """
+        self.check_auth(source)
 
     # Whether a check's reason may quote the HTTP status. Connectors whose server the
     # user typed in leave it out.

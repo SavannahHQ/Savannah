@@ -1,7 +1,10 @@
 import datetime
+import json
+import urllib.parse
 
 import pytest
 from django.urls import reverse
+from test_source_auth import CONNECTOR_CHECKS, TOKEN, connected_source
 
 from corm.models import (
     Channel,
@@ -16,7 +19,6 @@ from corm.models import (
     UserAuthCredentials,
 )
 from corm.plugins import find_existing_source
-from test_source_auth import CONNECTOR_CHECKS, TOKEN, connected_source
 
 pytestmark = pytest.mark.django_db
 
@@ -65,17 +67,117 @@ def test_a_discourse_forum_is_the_same_whichever_user_connected_it(acme, web):
     assert find_existing_source(again) == existing
 
 
-def test_another_communitys_source_is_not_an_existing_source(acme, globex, web):
-    connected_source(globex.community, "corm.plugins.github", web)
+def test_an_organisation_name_matches_whatever_its_case(acme, web):
+    existing = connected_source(acme.community, "corm.plugins.github", web)
 
     again = Source(
         community=acme.community,
         connector="corm.plugins.github",
         server="https://github.com",
-        auth_id="acme",
+        auth_id="ACME",
+    )
+
+    assert find_existing_source(again) == existing
+
+
+def test_an_opaque_id_must_match_exactly(acme, web):
+    connected_source(acme.community, "corm.plugins.slack", web)
+
+    again = Source(
+        community=acme.community, connector="corm.plugins.slack", auth_id="t9tk3cukw"
     )
 
     assert find_existing_source(again) is None
+
+
+def at_the_source_limit(community):
+    enabled = community.source_set.filter(enabled=True).exclude(
+        connector="corm.plugins.null"
+    )
+    while enabled.count() < 3:
+        Source.objects.create(
+            community=community, connector="corm.plugins.rss", name="feed"
+        )
+
+
+DISCOURSE_FORM = {
+    "name": "Forum",
+    "server": "https://forum.example.com/",
+    "auth_id": "system",
+    "auth_secret": "test-typed-key",
+}
+
+
+@pytest.mark.billing_on
+def test_at_the_plan_limit_adding_an_existing_source_offers_it(
+    globex_client, globex, web
+):
+    existing = connected_source(globex.community, "corm.plugins.discourse", web)
+    at_the_source_limit(globex.community)
+    enter_community(globex_client, globex.community)
+
+    response = globex_client.post(reverse("discourse_auth"), DISCOURSE_FORM)
+
+    assert response.status_code == 200
+    assert (
+        reverse(
+            "source_key",
+            kwargs={"community_id": globex.community.pk, "source_id": existing.pk},
+        )
+        in response.content.decode()
+    )
+
+
+@pytest.mark.billing_on
+def test_at_the_plan_limit_a_new_source_is_still_refused(globex_client, globex):
+    at_the_source_limit(globex.community)
+    enter_community(globex_client, globex.community)
+    before = Source.objects.count()
+
+    response = globex_client.post(reverse("discourse_auth"), DISCOURSE_FORM)
+
+    assert response.status_code == 302
+    assert Source.objects.count() == before
+
+
+def test_signing_in_to_salesforce_again_follows_a_new_instance_address(
+    owner_client, acme, settings, web
+):
+    from test_source_auth import SALESFORCE_SERVER
+
+    existing = connected_source(acme.community, "corm.plugins.salesforce", web)
+    Source.objects.filter(pk=existing.pk).update(server="https://old.my.salesforce.com")
+    settings.SALESFORCE_CLIENT_ID = "savannah-client-id"
+    settings.SALESFORCE_CLIENT_SECRET = "savannah-client-secret"  # nosec B105
+    web.responses[("POST", "https://login.salesforce.com/services/oauth2/token")] = (
+        "application/json",
+        json.dumps(
+            {
+                "access_token": "test-new-sign-in-token",
+                "token_type": "bearer",
+                "id": existing.auth_id,
+                "instance_url": SALESFORCE_SERVER,
+                "refresh_token": "test-new-refresh",
+            }
+        ).encode(),
+    )
+    web.responses[("GET", SALESFORCE_SERVER + "/services/oauth2/userinfo")] = (
+        "application/json",
+        b'{"user_id": "005"}',
+    )
+    enter_community(owner_client, acme.community)
+    approval = owner_client.get(reverse("salesforce_auth"))
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(approval["Location"]).query)
+
+    owner_client.get(
+        reverse("salesforce_callback"),
+        {"code": "one-time-code", "state": query["state"][0]},
+    )
+
+    existing.refresh_from_db()
+    assert existing.server == SALESFORCE_SERVER
+    # The check that follows reached the new address.
+    assert existing.auth_status == Source.AUTH_OK
 
 
 def test_adding_a_github_organisation_again_offers_to_reconnect(
@@ -167,7 +269,7 @@ def test_signing_in_to_a_slack_workspace_again_updates_the_existing_source(
     )
     web.responses[("POST", SLACK_TOKEN_URL)] = (
         "application/json",
-        __import__("json").dumps(SLACK_V2_RESPONSE).encode(),
+        json.dumps(SLACK_V2_RESPONSE).encode(),
     )
     web.responses[("GET", "https://slack.com/api/auth.test")] = (
         "application/json",

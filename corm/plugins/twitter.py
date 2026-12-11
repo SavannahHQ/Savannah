@@ -12,7 +12,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source, bind_reconnect
 from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed
 from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 from corm.models import *
@@ -43,6 +43,7 @@ def authenticate(request):
     authorization_url, code_verifier, state = client.get_oauth2_authorize_url()
 
     request.session['oauth_state'] = state
+    bind_reconnect(request, "corm.plugins.twitter")
     request.session['oauth_code_verifier'] = code_verifier
     return redirect(authorization_url)
 
@@ -64,7 +65,7 @@ def callback(request):
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, auth_id=me['username'], connector="corm.plugins.twitter", server="https://twitter.com", defaults={"auth_secret": token['access_token'], 'auth_refresh': token['refresh_token']})
         reconnecting = pending_reconnect(request, "corm.plugins.twitter")
         if reconnecting is not None:
-            return finish_reconnect(request, reconnecting, token['access_token'], account=me['username'])
+            return finish_reconnect(request, reconnecting, token['access_token'], account=me['username'], account_name='@' + me['username'])
         existing = find_existing_source(Source(community=community, connector="corm.plugins.twitter", server="https://api.twitter.com", auth_id=me['username']))
         if existing is not None:
             return update_existing_source(request, existing, token['access_token'])

@@ -1,6 +1,7 @@
 import datetime
 import re
 import requests
+import urllib.parse
 from requests_oauthlib import OAuth2Session
 from django.conf import settings
 from django.shortcuts import redirect, get_object_or_404, reverse, render
@@ -8,12 +9,13 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source, bind_reconnect
 from corm.models import *
 from frontendv2.views import SavannahView
 
 GITHUB_SELF_URL = 'https://api.github.com/user'
 GITHUB_USER_URL = 'https://api.github.com/users/%(username)s'
+GITHUB_ORG_URL = 'https://api.github.com/orgs/%(org)s'
 GITHUB_OWNER_ORGS_URL = 'https://api.github.com/user/orgs'
 GITHUB_MEMBER_ORGS_URL = 'https://api.github.com/users/%(username)s/orgs'
 GITHUB_ISSUES_URL = 'https://api.github.com/repos/%(owner)s/%(repo)s/issues?state=all&since=%(since)s&page=%(page)s'
@@ -122,6 +124,7 @@ def authenticate(request):
 
     # State is used to prevent CSRF, keep this for later.
     request.session['oauth_state'] = state
+    bind_reconnect(request, "corm.plugins.github")
     return redirect(authorization_url)
 
 
@@ -189,6 +192,14 @@ class GithubPlugin(BasePlugin):
 
     def check_auth(self, source):
         self.auth_check_request(GITHUB_SELF_URL, headers={'Authorization': f'token {source.auth_secret}'})
+
+    # GitHub organisation names ignore case.
+    source_identity_ignores_case = True
+
+    def check_reconnected_auth(self, source):
+        # The source's auth_id is the organisation whose repositories it imports.
+        org = urllib.parse.quote(source.auth_id or '', safe='')
+        self.auth_check_request(GITHUB_ORG_URL % {'org': org}, headers={'Authorization': f'token {source.auth_secret}'})
 
     def get_channels(self, source):
         channels = []

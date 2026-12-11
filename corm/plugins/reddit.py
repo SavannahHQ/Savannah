@@ -1,4 +1,4 @@
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source, bind_reconnect, requested_reconnect
 from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed
 from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 from time import sleep
@@ -43,7 +43,7 @@ USER_PROFILE_URL = 'https://oauth.reddit.com/user/%(user)s/about'
 
 def authenticate(request):
     community = get_object_or_404(Community, id=request.session['community'])
-    if not community.management.can_add_source() and pending_reconnect(request, "corm.plugins.reddit") is None:
+    if not community.management.can_add_source() and requested_reconnect(request, "corm.plugins.reddit") is None:
         messages.warning(request, "You have reach your maximum number of Sources. Upgrade your plan to add more.")
         return redirect('sources', community_id=community.id)
     client_id = settings.REDDIT_CLIENT_ID
@@ -58,6 +58,7 @@ def authenticate(request):
 
     # State is used to prevent CSRF, keep this for later.
     request.session['oauth_state'] = state
+    bind_reconnect(request, "corm.plugins.reddit")
     return redirect(authorization_url)
 
 
