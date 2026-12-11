@@ -867,7 +867,8 @@ class Source(models.Model):
             return
         now = datetime.datetime.utcnow()
         # Only the process whose update claims the alert sends it.
-        claimed = Source.objects.filter(pk=self.pk, auth_alerted__isnull=True).update(auth_alerted=now)
+        # A sign-in recorded as working meanwhile is not alerted, and leaves no marker.
+        claimed = Source.objects.filter(pk=self.pk, auth_status=self.AUTH_FAILING, auth_alerted__isnull=True).update(auth_alerted=now)
         if claimed != 1:
             return
         self.auth_alerted = now

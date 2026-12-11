@@ -331,3 +331,19 @@ def test_a_reconnect_that_cannot_be_checked_lets_the_next_failure_alert(
     check_source_auth(github)
 
     assert recipients() == ["olivia@example.com"]
+
+
+def test_a_sign_in_that_works_again_before_the_alert_is_claimed_is_not_alerted(
+    acme, github, web
+):
+    failing = Source.objects.get(pk=github.pk)
+    failing.auth_status = Source.AUTH_FAILING
+    failing.save(update_fields=["auth_status"])
+    # Another process records that the sign-in works, before this one claims the alert.
+    Source.objects.get(pk=github.pk).record_auth(Source.AUTH_OK)
+
+    failing._alert_failing_sign_in()
+
+    assert mail.outbox == []
+    github.refresh_from_db()
+    assert github.auth_alerted is None
