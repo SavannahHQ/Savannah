@@ -1,7 +1,15 @@
 import pytest
 from django.urls import reverse
 
-from corm.models import Source, UserAuthCredentials
+from corm.models import (
+    Channel,
+    Contact,
+    Contribution,
+    Conversation,
+    Member,
+    Source,
+    UserAuthCredentials,
+)
 from corm.plugins import find_existing_source
 from test_source_auth import CONNECTOR_CHECKS, TOKEN, connected_source
 
@@ -175,3 +183,70 @@ def test_signing_in_to_a_slack_workspace_again_updates_the_existing_source(
     page = returned.content.decode()
     assert "already connected" in page
     assert f'name="enable_source" value="{existing.pk}"' in page
+
+
+# Removing a source
+
+
+def sources_page(community):
+    return reverse("sources", kwargs={"community_id": community.pk})
+
+
+def test_removing_a_source_says_what_would_be_lost(owner_client, acme):
+    source = acme.source
+    other = Source.objects.create(
+        community=acme.community, connector="corm.plugins.null", name="Manual"
+    )
+    Contact.objects.create(
+        member=acme.member, source=other, origin_id="ada-manual", detail="ada"
+    )
+
+    response = owner_client.post(
+        sources_page(acme.community), {"remove_source": source.pk}
+    )
+
+    page = response.content.decode()
+    counts = {
+        "channel": Channel.objects.filter(source=source).count(),
+        "conversation": Conversation.objects.filter(channel__source=source).count(),
+        "contribution": Contribution.objects.filter(channel__source=source).count(),
+        "identit": Contact.objects.filter(source=source).count(),
+    }
+    assert counts == {"channel": 1, "conversation": 2, "contribution": 1, "identit": 3}
+    assert "1 channel" in page
+    assert "2 conversations" in page
+    assert "1 contribution" in page
+    assert "3 identities" in page
+    # Ada has another identity; Grace and Linus would have none left.
+    assert "2 members would be left with no identity" in page
+    assert page.index('name="disable_source"') < page.index('name="delete_confirm"')
+    assert "permanent" in page.lower()
+
+
+def test_disable_instead_keeps_the_source(owner_client, acme):
+    owner_client.post(sources_page(acme.community), {"disable_source": acme.source.pk})
+
+    source = Source.objects.get(pk=acme.source.pk)
+    assert not source.enabled
+
+
+def test_deleting_needs_the_confirmation_to_be_posted(owner_client, acme):
+    query = {
+        "delete_confirm": "yes",
+        "object_id": acme.source.pk,
+        "remove_source": acme.source.pk,
+    }
+
+    owner_client.get(sources_page(acme.community), query)
+
+    assert Source.objects.filter(pk=acme.source.pk).exists()
+    assert Member.objects.filter(community=acme.community).count() == 3
+
+
+def test_confirming_the_deletion_deletes_the_source(owner_client, acme):
+    owner_client.post(
+        sources_page(acme.community),
+        {"delete_confirm": "yes", "object_id": acme.source.pk},
+    )
+
+    assert not Source.objects.filter(pk=acme.source.pk).exists()

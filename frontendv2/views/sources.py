@@ -3,7 +3,7 @@ from functools import reduce
 import datetime
 from django.shortcuts import render, get_object_or_404, redirect, reverse
 from django.contrib.auth.decorators import login_required
-from django.db.models import F, Q, Count, Max, fields
+from django.db.models import F, Q, Count, Exists, Max, OuterRef, fields
 from django.db.models.fields.related import RelatedField
 from django.contrib import messages
 from django.http import JsonResponse, Http404
@@ -46,6 +46,25 @@ class Sources(SavannahView):
     def failing_auth_count(self):
         return len(self.failing_sources())
 
+    def removal_context(self, source):
+        """What deleting a source would take with it, for the confirmation page."""
+        channels = source.channel_set.count()
+        conversations = Conversation.objects.filter(channel__source=source).count()
+        contributions = Contribution.objects.filter(channel__source=source).count()
+        identities = source.contact_set.count()
+        other_identity = Contact.objects.filter(member=OuterRef('member')).exclude(source=source)
+        stranded = Contact.objects.filter(source=source).annotate(has_other=Exists(other_identity)).filter(has_other=False).values('member').distinct().count()
+        return {
+            'source': source,
+            'losses': [
+                (channels, pluralize(channels, "channel")),
+                (conversations, pluralize(conversations, "conversation")),
+                (contributions, pluralize(contributions, "contribution")),
+                (identities, pluralize(identities, "identity", "identities")),
+            ],
+            'stranded_members': stranded,
+        }
+
     @login_required
     def as_view(request, community_id):
         view = Sources(request, community_id)
@@ -66,16 +85,8 @@ class Sources(SavannahView):
             if 'remove_source' in request.POST:
                 source = get_object_or_404(Source, id=request.POST.get('remove_source'))
                 context = view.context
-                context.update({'object_type':"Source", 'object_name': source.name, 'object_id': source.id})
-                contacts_count = source.contact_set.all().count()
-                channel_count = source.channel_set.all().count()
-                conversation_count = Conversation.objects.filter(channel__source=source).count()
-                context['object_dependencies'] = [
-                    (contacts_count, pluralize(contacts_count, "identity", "identities")),
-                    (channel_count, pluralize(channel_count, "channel")),
-                    (conversation_count, pluralize(conversation_count, "conversation")),
-                ]
-                return render(request, "savannahv2/delete_confirm.html", context)
+                context.update(view.removal_context(source))
+                return render(request, "savannahv2/source_delete_confirm.html", context)
             elif 'delete_confirm' in request.POST:
                 source = get_object_or_404(Source, id=request.POST.get('object_id'))
                 source_name = source.name

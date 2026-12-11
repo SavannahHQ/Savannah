@@ -1,0 +1,41 @@
+{% extends "savannahv2/base.html"%}
+{% load static humanize %}
+
+{% block page_title %} | Remove {{ source.name }}{% endblock %}
+
+{% block page_content %}
+          <div class="row">
+            <div class="col-lg-8 mb-8">
+              <div class="card shadow mb-4 border-danger">
+                <div class="card-header py-3">
+                  <h6 class="m-0 font-weight-bold text-primary">Remove {{ source.name }}?</h6>
+                </div>
+                <div class="card-body">
+                  <p>If you only want Savannah to stop importing from <b>{{ source.name }}</b>, disable it. Disabling keeps everything it has imported, and you can enable it again at any time.</p>
+                  <p>Deleting it is permanent. It cannot be undone, and adding the source again will not bring back what it had imported. Deleting it would remove:</p>
+                  <ul>
+                    {% for count, objects in losses %}
+                    <li>{{ count|intcomma }} {{ objects }}</li>
+                    {% endfor %}
+                  </ul>
+                  {% if stranded_members %}
+                  <p class="text-danger">{{ stranded_members|intcomma }} member{{ stranded_members|pluralize }} would be left with no identity.</p>
+                  {% endif %}
+                  <form method="post" action="{% url 'sources' view.community.id %}">{% csrf_token %}
+                    <div>
+                      <button class="btn btn-primary" type="submit" name="disable_source" value="{{ source.id }}">Disable instead</button>
+                      <a href="{% url 'sources' view.community.id %}" class="btn btn-secondary">Cancel</a>
+                    </div>
+                  </form>
+                  <hr>
+                  <form method="post" action="{% url 'sources' view.community.id %}">{% csrf_token %}
+                    <input type="hidden" name="object_id" value="{{ source.id }}">
+                    <button class="btn btn-outline-danger" type="submit" name="delete_confirm" value="yes">Delete permanently</button>
+                  </form>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- /.container-fluid -->
+{% endblock %}
