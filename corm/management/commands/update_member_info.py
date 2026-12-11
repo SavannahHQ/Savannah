@@ -3,7 +3,7 @@ import datetime
 import re
 import string
 from corm.models import Contact, Community, Source, ConnectionManager
-from corm.plugins import AuthenticationFailed
+from corm.plugins import AuthCheckInconclusive, AuthenticationFailed
 
 class Command(BaseCommand):
     help = 'Import Identity details from their Source'
@@ -60,3 +60,7 @@ class Command(BaseCommand):
               signed_out.add(ident.source_id)
               ident.source.record_auth(Source.AUTH_FAILING, e.message)
               print(f"Stopped updating identities from {ident.source}: {e}")
+          except AuthCheckInconclusive as e:
+              # The sign-in could not be renewed just now; the next run tries again.
+              signed_out.add(ident.source_id)
+              print(f"Skipped updating identities from {ident.source}: {e}")

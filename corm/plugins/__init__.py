@@ -194,12 +194,14 @@ def report_sign_in(request, source, done, account_name=None):
         messages.warning(request, format_html("{}. Savannah could not check the sign-in just now: {}", what, reason))
 
 
-def finish_reconnect(request, source, auth_secret, account=None, server=None, account_name=None):
+def finish_reconnect(request, source, auth_secret, account=None, server=None, account_name=None, auth_refresh=None, auth_expires=None):
     """Give the source being reconnected its new sign-in, then return to the sign-ins page.
 
     account is the workspace, server or account the new sign-in belongs to, for
     connectors whose source is tied to one. A sign-in for a different one changes
     nothing. account_name is how to name the signed-in account to the manager.
+    auth_refresh and auth_expires are the new sign-in's refresh token and expiry,
+    for connectors that keep them on the source; None for one that does not expire.
     """
     if source is RECONNECT_EXPIRED:
         messages.error(request, "The reconnect had expired, so Savannah changed and added nothing. Please start it again from this page.")
@@ -210,12 +212,14 @@ def finish_reconnect(request, source, auth_secret, account=None, server=None, ac
         messages.error(request, format_html("You signed in to a different account from the one <b>{}</b> uses, so it was not changed.", source.name))
         return redirect(page)
     source.auth_secret = auth_secret
+    source.auth_refresh = auth_refresh
+    source.auth_expires = auth_expires
     # The old status was for the old sign-in; the check below records the new one's.
     # A failure of the new sign-in is a new failure, so it alerts again.
     source.auth_status = Source.AUTH_UNKNOWN
     source.auth_error = None
     source.auth_alerted = None
-    fields = ['auth_secret', 'auth_status', 'auth_error', 'auth_alerted']
+    fields = ['auth_secret', 'auth_refresh', 'auth_expires', 'auth_status', 'auth_error', 'auth_alerted']
     if server and server != source.server:
         source.server = server
         fields.append('server')
