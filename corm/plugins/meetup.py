@@ -16,6 +16,8 @@ from frontendv2.views import SavannahView
 AUTHORIZATION_BASE_URL = 'https://secure.meetup.com/oauth2/authorize'
 TOKEN_URL = 'https://secure.meetup.com/oauth2/access'
 MEETUP_API_ROOT = 'https://api.meetup.com/gql'
+# Seconds an import query waits for Meetup before giving up.
+MEETUP_TIMEOUT = 60
 MEETUP_SELF_ID_QUERY = 'query { self { id } }'
 MEETUP_SELF_QUERY = '{"query": "query { self { id name isAdmin memberships{ pageInfo { endCursor } edges{ node{id name isPrivate isOrganizer proNetwork{ id name } } } } } }"}'
 MEETUP_SELF_QUERY_PAGED = '{"query": "query($cursor: String!) { self { id name isAdmin memberships(input: {after: $cursor}) { pageInfo { endCursor } edges{ node{id name isPrivate isOrganizer proNetwork{ id name } } } } } }", "variables": {"cursor": "%s"} }'
@@ -285,7 +287,7 @@ class MeetupImporter(PluginImporter):
             "variables": variables
         })
         print("API Call: %s" % data)
-        resp = requests.post(MEETUP_API_ROOT, data=data, headers=self.API_HEADERS)
+        resp = requests.post(MEETUP_API_ROOT, data=data, headers=self.API_HEADERS, timeout=MEETUP_TIMEOUT)
         self.check_sign_in(resp)
         return resp
 

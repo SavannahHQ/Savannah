@@ -196,7 +196,7 @@ class FacebookPlugin(BasePlugin):
         return facebook_rejects_sign_in(resp)
 
     def check_auth(self, source):
-        return self.auth_check_request(FACEBOOK_ME_URL, params={'fields': 'id', 'access_token': source.auth_secret})
+        return self.auth_check_request(FACEBOOK_ME_URL, headers={'Authorization': f'Bearer {source.auth_secret}'}, params={'fields': 'id'})
 
     def get_channels(self, source):
         channels = [
@@ -229,9 +229,6 @@ class FacebookImporter(PluginImporter):
 
     def api_call(self, path):
         return self.api_request(path, headers=self.API_PARAMS, params={'access_token': self.source.auth_secret})
-
-    def rejects_sign_in(self, resp):
-        return facebook_rejects_sign_in(resp)
 
     def update_identity(self, identity):
         resp = self.api_call(FACEBOOK_PROFILE_URL % identity.origin_id)

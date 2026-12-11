@@ -4,25 +4,32 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('corm', '0158_deployment_choices'),
+        ("corm", "0158_deployment_choices"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='source',
-            name='auth_checked',
+            model_name="source",
+            name="auth_checked",
             field=models.DateTimeField(blank=True, null=True),
         ),
         migrations.AddField(
-            model_name='source',
-            name='auth_error',
+            model_name="source",
+            name="auth_error",
             field=models.CharField(blank=True, max_length=200, null=True),
         ),
         migrations.AddField(
-            model_name='source',
-            name='auth_status',
-            field=models.CharField(choices=[('unknown', 'Not checked yet'), ('ok', 'Working'), ('failing', 'Failing')], default='unknown', max_length=16),
+            model_name="source",
+            name="auth_status",
+            field=models.CharField(
+                choices=[
+                    ("unknown", "Not checked yet"),
+                    ("ok", "Working"),
+                    ("failing", "Failing"),
+                ],
+                default="unknown",
+                max_length=16,
+            ),
         ),
     ]

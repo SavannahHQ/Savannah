@@ -844,16 +844,11 @@ class Source(models.Model):
     def import_failed(self):
         return self.import_failed_attempts > 0
 
-    def record_auth(self, ok, reason=None):
-        """Store the outcome of a sign-in: True works, False failing, None could not tell."""
+    def record_auth(self, status, reason=None):
+        """Store the outcome of a sign-in: one of the AUTH_ statuses and a short fixed reason."""
         self.auth_checked = datetime.datetime.utcnow()
-        if ok is True:
-            self.auth_status = self.AUTH_OK
-            self.auth_error = None
-        else:
-            if ok is False:
-                self.auth_status = self.AUTH_FAILING
-            self.auth_error = (reason or "")[:self.AUTH_ERROR_LENGTH] or None
+        self.auth_status = status
+        self.auth_error = (reason or "")[:self.AUTH_ERROR_LENGTH] or None
         self.save(update_fields=["auth_status", "auth_checked", "auth_error"])
 
     @property

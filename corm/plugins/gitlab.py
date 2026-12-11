@@ -168,6 +168,9 @@ class GitlabPlugin(BasePlugin):
     def get_source_importer(self, source):
         return GitlabImporter(source)
 
+    # The server may be one the user typed in.
+    auth_check_shows_status = False
+
     def get_auth_kind(self):
         return AUTH_KIND_OAUTH
 

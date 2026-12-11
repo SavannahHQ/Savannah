@@ -133,13 +133,12 @@ AUTH_KIND_NAMES = {
 class SourceAuth(SavannahView):
     """Whether each of a community's sources can still sign in to its service."""
     CHECK_INTERVAL = datetime.timedelta(minutes=1)
+    # Source ids are PostgreSQL integers.
+    LARGEST_ID = 2**31 - 1
 
     def __init__(self, request, community_id):
         super().__init__(request, community_id)
         self.active_tab = "sources"
-
-    def _add_sources_message(self):
-        pass
 
     def all_sources(self):
         sources = Source.objects.filter(community=self.community).exclude(connector='corm.plugins.null').annotate(last_channel_import=Max('channel__last_import')).order_by('name')
@@ -160,19 +159,21 @@ class SourceAuth(SavannahView):
             source_id = int(request.POST.get('check_source', ''))
         except ValueError:
             raise Http404("No such source")
+        if not 0 < source_id <= self.LARGEST_ID:
+            raise Http404("No such source")
         source = get_object_or_404(Source, id=source_id, community=self.community)
         if source.auth_kind == AUTH_KIND_NONE:
             messages.info(request, format_html("<b>{}</b> does not need to sign in.", source.name))
         elif not self.start_check(source):
             messages.info(request, format_html("<b>{}</b> was checked less than a minute ago. Try again shortly.", source.name))
         else:
-            result = check_source_auth(source)
-            if result.ok is True:
+            outcome, reason = check_source_auth(source)
+            if outcome == Source.AUTH_OK:
                 messages.success(request, format_html("The sign-in for <b>{}</b> is working.", source.name))
-            elif result.ok is False:
-                messages.error(request, format_html("The sign-in for <b>{}</b> is failing: {}", source.name, result.reason))
+            elif outcome == Source.AUTH_FAILING:
+                messages.error(request, format_html("The sign-in for <b>{}</b> is failing: {}", source.name, reason))
             else:
-                messages.warning(request, format_html("Savannah could not check <b>{}</b>: {}", source.name, result.reason))
+                messages.warning(request, format_html("Savannah could not check <b>{}</b>: {}", source.name, reason))
         return redirect('source_auth', community_id=self.community.id)
 
     @login_required

@@ -87,11 +87,11 @@ class Command(BaseCommand):
                 importer.debug = debug
                 importer.full_import = full_import
             except AuthenticationFailed as e:
-                source.record_auth(False, e.message)
+                source.record_auth(Source.AUTH_FAILING, e.message)
                 print(f"Failed to import Source {source}: {e}")
                 if new_only:
                     source.first_import = None
-                    source.save()
+                    source.save(update_fields=['first_import'])
                 continue
             except Exception as e:
                 print("Failed to import Source %s: %s" % (source, e))

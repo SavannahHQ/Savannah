@@ -1,4 +1,5 @@
 import datetime
+import logging
 import re
 import subprocess
 import requests
@@ -8,7 +9,7 @@ from time import sleep
 from corm.models import Member, MemberWatch, Contact, Conversation, Contribution, Participant, ManagerProfile, Event, EventAttendee, Company, SourceGroup, CompanyDomains, Hyperlink
 from corm.connectors import ConnectionManager
 from corm.email import EmailMessage
-from corm.plugins.exceptions import AuthenticationFailed
+from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed
 from django.conf import settings
 from django.shortcuts import reverse
 from django.contrib.contenttypes.models import ContentType
@@ -44,48 +45,34 @@ def answer_rejects_sign_in(resp):
     return resp.status_code == 401
 
 
-class AuthCheck:
-    """The outcome of checking a source's sign-in.
+CHECK_INCONCLUSIVE = 'inconclusive'
 
-    ok is True when the service accepted it, False when it refused it, and None when
-    the check could not tell (the service was unreachable or answered with an error).
-    reason is fixed text, never a token or the service's own answer.
-    """
-
-    def __init__(self, ok, reason=None):
-        self.ok = ok
-        self.reason = reason
-
-    @classmethod
-    def working(cls):
-        return cls(True)
-
-    @classmethod
-    def rejected(cls, reason=None, status_code=None):
-        return cls(False, AuthenticationFailed(reason or AuthenticationFailed().reason, status_code).message)
-
-    @classmethod
-    def inconclusive(cls, reason):
-        return cls(None, reason)
-
-    def __repr__(self):
-        return f"AuthCheck({self.ok!r}, {self.reason!r})"
+logger = logging.getLogger(__name__)
 
 
 def check_source_auth(source):
-    """Check a source's sign-in with its connector and record the outcome on it."""
+    """Check a source's sign-in with its connector and record the outcome on it.
+
+    Returns (outcome, reason): outcome is Source.AUTH_OK, Source.AUTH_FAILING or
+    CHECK_INCONCLUSIVE, and reason is fixed text, or None when the sign-in works.
+    """
     plugin = source.plugin
-    if plugin is None:
-        result = AuthCheck.working()
+    try:
+        if plugin is not None:
+            plugin.check_auth(source)
+    except AuthenticationFailed as e:
+        source.record_auth(source.AUTH_FAILING, e.message)
+        return source.AUTH_FAILING, e.message
+    except AuthCheckInconclusive as e:
+        reason = e.reason
+    except Exception as e:  # noqa: BLE001 - a check must report back, whatever the connector raised
+        logger.warning("Sign-in check for source %s raised %s", source.pk, type(e).__name__)
+        reason = "The check could not be completed"
     else:
-        try:
-            result = plugin.check_auth(source)
-        except AuthenticationFailed as e:
-            result = AuthCheck.rejected(e.reason, e.status_code)
-        except Exception:  # noqa: BLE001 - a check must report back, whatever the connector raised
-            result = AuthCheck.inconclusive("The check could not be completed")
-    source.record_auth(result.ok, result.reason)
-    return result
+        source.record_auth(source.AUTH_OK)
+        return source.AUTH_OK, None
+    source.record_auth(source.auth_status, reason)
+    return CHECK_INCONCLUSIVE, reason
 
 
 class MemberWatchEmail(EmailMessage):
@@ -150,30 +137,41 @@ class BasePlugin:
         """How a source signs in to its service: AUTH_KIND_OAUTH, AUTH_KIND_KEY or AUTH_KIND_NONE."""
         return AUTH_KIND_NONE
 
+    # Whether a check's reason may quote the HTTP status. Connectors whose server the
+    # user typed in leave it out.
+    auth_check_shows_status = True
+
     def check_auth(self, source):
-        """Make one cheap signed-in request to the service and return an AuthCheck."""
-        return AuthCheck.working()
+        """Make one cheap signed-in request to the service.
+
+        Returns None when the sign-in works, raises AuthenticationFailed when the
+        service refuses it, and AuthCheckInconclusive when it cannot tell.
+        """
+        return None
 
     def rejects_sign_in(self, resp):
+        """Whether the service's answer says it no longer accepts the sign-in."""
         return answer_rejects_sign_in(resp)
-
-    def auth_check_request(self, url, method='GET', headers=None, params=None, data=None):
-        """Send the request for check_auth and turn the answer into an AuthCheck."""
-        try:
-            resp = requests.request(method, url, headers=headers, params=params, data=data, timeout=auth_check_timeout())
-        except requests.RequestException:
-            return AuthCheck.inconclusive("Could not reach the service")
-        return self.auth_check_from(resp)
 
     def accepts_sign_in(self, resp):
         return 200 <= resp.status_code < 300
 
-    def auth_check_from(self, resp):
+    def auth_check_request(self, url, method='GET', headers=None, params=None, data=None):
+        """Send the request for check_auth and judge the answer."""
+        try:
+            resp = requests.request(method, url, headers=headers, params=params, data=data, timeout=auth_check_timeout(), allow_redirects=False)
+        except requests.RequestException:
+            raise AuthCheckInconclusive("Could not reach the service")
+        self.judge_auth_answer(resp)
+
+    def judge_auth_answer(self, resp):
         if self.rejects_sign_in(resp):
-            return AuthCheck.rejected(status_code=resp.status_code)
+            raise AuthenticationFailed(status_code=resp.status_code)
         if self.accepts_sign_in(resp):
-            return AuthCheck.working()
-        return AuthCheck.inconclusive(f"The service gave an unexpected answer (HTTP {resp.status_code})")
+            return None
+        if self.auth_check_shows_status:
+            raise AuthCheckInconclusive(f"The service gave an unexpected answer (HTTP {resp.status_code})")
+        raise AuthCheckInconclusive("The service gave an unexpected answer")
 
 class PluginImporter:
 
@@ -531,7 +529,10 @@ class PluginImporter:
         return resp
 
     def rejects_sign_in(self, resp):
-        return answer_rejects_sign_in(resp)
+        plugin = self.plugin
+        if plugin is None:
+            return answer_rejects_sign_in(resp)
+        return plugin.rejects_sign_in(resp)
 
     def check_sign_in(self, resp):
         """Raise AuthenticationFailed if the service refused the source's sign-in.
@@ -576,12 +577,13 @@ class PluginImporter:
     def post_import(self, new_only=False, channels=None):
         pass
     
-    def _raise_auth_failure(self):
+    def raise_auth_failure(self):
+        """Raise the sign-in refusal seen since run() started, even if connector code caught it."""
         if self._auth_failure is not None:
             raise self._auth_failure
 
     def _stop_for_auth_failure(self, failure):
-        self.source.record_auth(False, failure.message)
+        self.source.record_auth(self.source.AUTH_FAILING, failure.message)
         if self.verbosity:
             print(f"Stopped importing {self.source.name}: {failure.message}")
         raise failure
@@ -592,7 +594,7 @@ class PluginImporter:
         self._auth_failure = None
         try:
             self.update_source()
-            self._raise_auth_failure()
+            self.raise_auth_failure()
         except AuthenticationFailed as e:
             self._stop_for_auth_failure(e)
         if channels is None:
@@ -605,7 +607,7 @@ class PluginImporter:
 
         try:
             self.pre_import(new_only, channels)
-            self._raise_auth_failure()
+            self.raise_auth_failure()
         except AuthenticationFailed as e:
             self._stop_for_auth_failure(e)
         for channel in channels:
@@ -633,7 +635,7 @@ class PluginImporter:
                     print("From %s since %s" % (channel.name, from_date))
 
                 self.import_channel(channel, from_date, full_import)
-                self._raise_auth_failure()
+                self.raise_auth_failure()
 
                 if self.verbosity > 2:
                     print("Completed import of %s" % channel.name)
@@ -706,9 +708,10 @@ class PluginImporter:
             self.source.import_failed_attempts = 0
             self.source.import_failed_message = None
 
-        self.source.save()
+        # Only the import fields: a sign-in status recorded meanwhile stays as it is.
+        self.source.save(update_fields=['last_import', 'first_import', 'enabled', 'import_failed_attempts', 'import_failed_message'])
         if imported > 0:
-            self.source.record_auth(True)
+            self.source.record_auth(self.source.AUTH_OK)
 
     def import_channel(self, channel):
         raise NotImplementedError

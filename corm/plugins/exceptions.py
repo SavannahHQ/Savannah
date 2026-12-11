@@ -15,3 +15,14 @@ class AuthenticationFailed(Exception):
         if self.status_code:
             return f"{self.reason} (HTTP {self.status_code})"
         return self.reason
+
+
+class AuthCheckInconclusive(Exception):
+    """A sign-in check could not tell whether the service accepts the sign-in.
+
+    The reason is fixed text, safe to store and show, like AuthenticationFailed's.
+    """
+
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(reason)

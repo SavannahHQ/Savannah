@@ -12,9 +12,9 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, AuthCheck
-from corm.plugins.exceptions import AuthenticationFailed
-from oauthlib.oauth2 import OAuth2Error
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout
+from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed
+from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 from corm.models import *
 from frontendv2.views import SavannahView
 
@@ -90,13 +90,14 @@ def refresh_auth(source):
         client_secret = settings.TWITTER_CLIENT_SECRET
         client = OAuth2Session(client_id)
 
-        new_token = client.refresh_token(TOKEN_URL, refresh_token=user_cred.auth_refresh, auth=HTTPBasicAuth(client_id, client_secret), client_id=client_id)
+        new_token = client.refresh_token(TOKEN_URL, refresh_token=user_cred.auth_refresh, auth=HTTPBasicAuth(client_id, client_secret), client_id=client_id, timeout=auth_check_timeout())
         user_cred.auth_secret = new_token.get('access_token')
         user_cred.auth_refresh = new_token.get('refresh_token')
         user_cred.save()
         source.auth_secret = new_token.get('access_token')
-        source.save()
-    except OAuth2Error:
+        source.save(update_fields=['auth_secret'])
+    except InvalidGrantError:
+        # Only a refused grant means the sign-in is gone; other errors may pass.
         raise AuthenticationFailed("The service would not renew the sign-in")
     except Exception as e:
         raise RuntimeError("Unable to refresh accesss token: %s" % e)
@@ -142,8 +143,8 @@ class TwitterPlugin(BasePlugin):
     def check_auth(self, source):
         try:
             source = refresh_auth(source)
-        except AuthenticationFailed as e:
-            return AuthCheck.rejected(e.reason)
+        except RuntimeError:
+            raise AuthCheckInconclusive("The service could not renew the sign-in just now")
         return self.auth_check_request(TWITTER_ME_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
 
     def search_channels(self, source, text):

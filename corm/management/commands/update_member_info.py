@@ -53,8 +53,10 @@ class Command(BaseCommand):
                   importer.verbosity = verbosity
                   importer_cache[ident.source.id] = importer
               importer.update_identity(ident)
+              # Connector code may have caught the refusal and carried on.
+              importer.raise_auth_failure()
           except AuthenticationFailed as e:
               # The rest of this source's identities would be refused too.
               signed_out.add(ident.source_id)
-              ident.source.record_auth(False, e.message)
+              ident.source.record_auth(Source.AUTH_FAILING, e.message)
               print(f"Stopped updating identities from {ident.source}: {e}")

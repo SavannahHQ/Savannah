@@ -188,7 +188,9 @@ class DiscordPlugin(BasePlugin):
         return AUTH_KIND_OAUTH
 
     def check_auth(self, source):
-        # The source signs in as Savannah's bot, which must still be in the server.
+        # The source signs in as Savannah's bot. A refused bot token is a 401; a bot
+        # that was removed from the server gets a 403 or 404, which only tells the
+        # check that it cannot be sure.
         return self.auth_check_request(DISCORD_GUILD_URL % {'guild': source.auth_id}, headers={'Authorization': f'Bot {source.auth_secret}'})
 
     def get_channels(self, source):

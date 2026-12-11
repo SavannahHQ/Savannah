@@ -1,6 +1,6 @@
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, AuthCheck
-from corm.plugins.exceptions import AuthenticationFailed
-from oauthlib.oauth2 import OAuth2Error
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout
+from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed
+from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 from time import sleep
 import datetime
 import re
@@ -104,12 +104,13 @@ def refresh_auth(source):
         ua_header = {
             'User-Agent': user_agent()
         }
-        new_token = client.refresh_token(REFRESH_URL, refresh_token=user_cred.auth_refresh, auth=HTTPBasicAuth(client_id, client_secret), headers=ua_header)
+        new_token = client.refresh_token(REFRESH_URL, refresh_token=user_cred.auth_refresh, auth=HTTPBasicAuth(client_id, client_secret), headers=ua_header, timeout=auth_check_timeout())
         user_cred.auth_secret = new_token.get('access_token')
         user_cred.save()
         source.auth_secret = new_token.get('access_token')
-        source.save()
-    except OAuth2Error:
+        source.save(update_fields=['auth_secret'])
+    except InvalidGrantError:
+        # Only a refused grant means the sign-in is gone; other errors may pass.
         raise AuthenticationFailed("The service would not renew the sign-in")
     except Exception as e:
         raise RuntimeError("Unable to refresh accesss token: %s" % e)
@@ -152,8 +153,8 @@ class RedditPlugin(BasePlugin):
     def check_auth(self, source):
         try:
             source = refresh_auth(source)
-        except AuthenticationFailed as e:
-            return AuthCheck.rejected(e.reason)
+        except RuntimeError:
+            raise AuthCheckInconclusive("The service could not renew the sign-in just now")
         headers = {'User-Agent': user_agent(), 'Authorization': f'bearer {source.auth_secret}'}
         return self.auth_check_request(OAUTH_IDENTITY_URL, headers=headers)
 

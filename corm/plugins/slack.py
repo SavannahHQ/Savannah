@@ -336,9 +336,6 @@ class SlackImporter(PluginImporter):
     def api_call(self, path):
         return self.api_request(path, headers=self.API_HEADERS)
 
-    def rejects_sign_in(self, resp):
-        return slack_rejects_sign_in(resp)
-
     def update_source(self):
         # Update workspace domain
         try:
@@ -347,7 +344,7 @@ class SlackImporter(PluginImporter):
                 data = resp.json()
                 if data['ok']:
                     self.source.server = 'https://%s.slack.com' % data['team']['domain']
-                    self.source.save()
+                    self.source.save(update_fields=['server'])
                 else:
                     print("Error updating Slack workspace data")
                     print(data)

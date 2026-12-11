@@ -110,6 +110,9 @@ class DiscoursePlugin(BasePlugin):
     def get_source_importer(self, source):
         return DiscourseImporter(source)
 
+    # The server is the one the user typed in.
+    auth_check_shows_status = False
+
     def get_auth_kind(self):
         return AUTH_KIND_KEY
 
@@ -179,9 +182,6 @@ class DiscourseImporter(PluginImporter):
             source_id=source.id,
             name="Feedback",
         )
-
-    def rejects_sign_in(self, resp):
-        return discourse_rejects_sign_in(resp)
 
     def update_identity(self, identity):
         resp = self.api_call(DISCOURSE_USER_URL % {'username':identity.detail})

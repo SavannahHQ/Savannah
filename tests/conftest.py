@@ -332,7 +332,8 @@ def web(monkeypatch):
     """Answers the HTTP requests sent with requests, so none of them reaches the network.
 
     Fill `responses` with `(method, url): (content_type, body)`, the URL without its
-    query string, or `(content_type, body, status)` for an answer other than 200;
+    query string, or `(content_type, body, status)` for an answer other than 200,
+    or `(content_type, body, status, headers)` to add headers;
     every request sent is appended to `requests`. Any other request
     raises, and fails the test even if the code under test catches the error.
     Everything above the transport adapter runs as it would for real.
@@ -342,7 +343,7 @@ def web(monkeypatch):
     def send(adapter, request, **kwargs):
         service.requests.append(request)
         try:
-            content_type, body, *status = service.responses[
+            content_type, body, *extra = service.responses[
                 (request.method, request.url.partition("?")[0])
             ]
         except KeyError:
@@ -350,10 +351,16 @@ def web(monkeypatch):
             raise AssertionError(
                 f"Unexpected request: {request.method} {request.url}"
             ) from None
+        status = extra[0] if extra else 200
+        headers = extra[1] if len(extra) > 1 else {}
         raw = HTTPResponse(
             body=io.BytesIO(body),
-            headers={"Content-Type": content_type, "Content-Length": str(len(body))},
-            status=status[0] if status else 200,
+            headers={
+                "Content-Type": content_type,
+                "Content-Length": str(len(body)),
+                **headers,
+            },
+            status=status,
             preload_content=False,
         )
         return adapter.build_response(request, raw)

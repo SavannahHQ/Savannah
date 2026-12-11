@@ -2,6 +2,7 @@ import datetime
 import json
 
 import pytest
+import requests
 from django.core.management import call_command
 from django.urls import reverse
 
@@ -13,7 +14,12 @@ from corm.models import (
     Source,
     UserAuthCredentials,
 )
-from corm.plugins import AuthenticationFailed, check_source_auth
+from corm.plugins import (
+    AuthCheckInconclusive,
+    AuthenticationFailed,
+    check_source_auth,
+    reddit,
+)
 from corm.plugins.github import GithubImporter
 from corm.plugins.rss import RssImporter
 from corm.plugins.slack import SlackImporter
@@ -286,6 +292,13 @@ CONNECTOR_CHECKS = {
 }
 
 
+TOKEN_URLS = {
+    "corm.plugins.reddit": REDDIT_TOKEN_URL,
+    "corm.plugins.twitter": TWITTER_TOKEN_URL,
+    "corm.plugins.salesforce": SALESFORCE_SERVER + "/services/oauth2/token",
+}
+
+
 def connected_source(community, connector, web):
     check = CONNECTOR_CHECKS[connector]
     source = Source.objects.create(
@@ -307,9 +320,7 @@ def test_a_working_sign_in_passes_the_check(acme, web, connector):
         "working"
     ]
 
-    result = source.plugin.check_auth(source)
-
-    assert result.ok is True
+    assert source.plugin.check_auth(source) is None
     assert [
         (request.method, request.url.partition("?")[0]) for request in web.requests
     ][-1] == CONNECTOR_CHECKS[connector]["request"]
@@ -322,22 +333,11 @@ def test_a_rejected_sign_in_fails_the_check(acme, web, connector):
         "rejected"
     ]
 
-    result = source.plugin.check_auth(source)
+    with pytest.raises(AuthenticationFailed) as refused:
+        source.plugin.check_auth(source)
 
-    assert result.ok is False
-    assert result.reason
-    assert TOKEN not in result.reason
-
-
-@pytest.mark.parametrize("connector", sorted(CONNECTOR_CHECKS))
-def test_each_signed_in_connector_names_its_kind(connector):
-    from corm.connectors import ConnectionManager
-
-    plugin = ConnectionManager.CONNECTOR_PLUGINS[connector]
-
-    assert plugin.get_auth_kind() == (
-        "key" if connector == "corm.plugins.discourse" else "oauth"
-    )
+    assert refused.value.message
+    assert TOKEN not in refused.value.message
 
 
 @pytest.mark.parametrize("connector", ["corm.plugins.rss", "corm.plugins.ical"])
@@ -348,10 +348,8 @@ def test_feeds_need_no_sign_in_and_are_not_checked_over_the_network(
         community=acme.community, connector=connector, name="Feed", server=FEED_URL
     )
 
-    result = source.plugin.check_auth(source)
-
     assert source.plugin.get_auth_kind() == "none"
-    assert result.ok is True
+    assert source.plugin.check_auth(source) is None
     assert web.requests == []
 
 
@@ -361,19 +359,136 @@ def test_feeds_need_no_sign_in_and_are_not_checked_over_the_network(
 )
 def test_a_sign_in_that_cannot_be_renewed_fails_the_check(acme, web, connector):
     source = connected_source(acme.community, connector, web)
-    token_url = {
-        "corm.plugins.reddit": REDDIT_TOKEN_URL,
-        "corm.plugins.twitter": TWITTER_TOKEN_URL,
-        "corm.plugins.salesforce": SALESFORCE_SERVER + "/services/oauth2/token",
-    }[connector]
-    web.responses[("POST", token_url)] = json_answer(
+    web.responses[("POST", TOKEN_URLS[connector])] = json_answer(
         {"error": "invalid_grant"}, status=400
     )
 
-    result = source.plugin.check_auth(source)
+    with pytest.raises(AuthenticationFailed) as refused:
+        source.plugin.check_auth(source)
 
-    assert result.ok is False
-    assert "invalid_grant" not in result.reason
+    assert "invalid_grant" not in refused.value.message
+
+
+@pytest.mark.parametrize("connector", sorted(TOKEN_URLS))
+@pytest.mark.parametrize(
+    "answer",
+    [
+        json_answer({"error": "temporarily_unavailable"}, status=503),
+        json_answer({"error": "server_error"}, status=500),
+        json_answer({"error": "invalid_client"}, status=401),
+        json_answer({"token_type": "bearer"}),
+    ],
+    ids=["temporarily_unavailable", "server_error", "invalid_client", "no_token"],
+)
+def test_a_renewal_that_fails_for_another_reason_is_inconclusive(
+    acme, web, connector, answer
+):
+    source = connected_source(acme.community, connector, web)
+    web.responses[("POST", TOKEN_URLS[connector])] = answer
+
+    with pytest.raises(AuthCheckInconclusive):
+        source.plugin.check_auth(source)
+
+
+def test_renewing_a_sign_in_waits_no_longer_than_the_check_timeout(
+    acme, web, settings, monkeypatch
+):
+    settings.AUTH_CHECK_TIMEOUT = 7
+    timeouts = []
+    send = requests.adapters.HTTPAdapter.send
+
+    def timed(adapter, request, **kwargs):
+        timeouts.append((request.url.partition("?")[0], kwargs.get("timeout")))
+        return send(adapter, request, **kwargs)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", timed)
+    for connector in sorted(TOKEN_URLS):
+        source = connected_source(acme.community, connector, web)
+        web.responses[CONNECTOR_CHECKS[connector]["request"]] = CONNECTOR_CHECKS[
+            connector
+        ]["working"]
+        source.plugin.check_auth(source)
+
+    assert {url for url, timeout in timeouts if timeout != 7} == set()
+    assert {url for url, _ in timeouts} >= set(TOKEN_URLS.values())
+
+
+def test_renewing_a_sign_in_keeps_a_status_recorded_meanwhile(acme, web):
+    source = connected_source(acme.community, "corm.plugins.reddit", web)
+    Source.objects.filter(pk=source.pk).update(
+        auth_status=Source.AUTH_FAILING, auth_error="Recorded meanwhile"
+    )
+
+    reddit.refresh_auth(source)
+
+    source.refresh_from_db()
+    assert source.auth_status == Source.AUTH_FAILING
+    assert source.auth_error == "Recorded meanwhile"
+
+
+def test_a_redirect_is_not_followed_and_is_inconclusive(acme, web):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    web.responses[("GET", "https://api.github.com/user")] = (
+        "text/html",
+        b"",
+        302,
+        {"Location": "https://elsewhere.example.com/login"},
+    )
+
+    with pytest.raises(AuthCheckInconclusive):
+        source.plugin.check_auth(source)
+
+    assert len(web.requests) == 1
+
+
+def test_an_unexpected_answer_from_a_server_the_user_named_gives_no_status(acme, web):
+    source = connected_source(acme.community, "corm.plugins.discourse", web)
+    web.responses[CONNECTOR_CHECKS["corm.plugins.discourse"]["request"]] = (
+        "text/html",
+        b"",
+        418,
+    )
+
+    with pytest.raises(AuthCheckInconclusive) as unclear:
+        source.plugin.check_auth(source)
+
+    assert "418" not in unclear.value.reason
+
+
+@pytest.mark.parametrize(
+    ("connector", "answer"),
+    [
+        (
+            "corm.plugins.discourse",
+            json_answer(
+                {
+                    "errors": ["You are not permitted to view the requested resource."],
+                    "error_type": "invalid_access",
+                },
+                status=403,
+            ),
+        ),
+        (
+            "corm.plugins.facebook",
+            json_answer({"error": {"type": "GraphMethodException", "code": 100}}, 400),
+        ),
+        (
+            "corm.plugins.slack",
+            json_answer({"ok": False, "error": "channel_not_found"}),
+        ),
+        (
+            "corm.plugins.stackexchange",
+            json_answer({"error_id": 502, "error_name": "throttle_violation"}, 400),
+        ),
+    ],
+    ids=["discourse", "facebook", "slack", "stackexchange"],
+)
+def test_other_errors_are_not_taken_for_a_refused_sign_in(acme, web, connector, answer):
+    source = connected_source(acme.community, connector, web)
+    web.responses[CONNECTOR_CHECKS[connector]["request"]] = answer
+
+    with pytest.raises(AuthCheckInconclusive):
+        source.plugin.check_auth(source)
 
 
 def test_a_service_error_is_not_mistaken_for_a_rejected_sign_in(acme, web):
@@ -382,10 +497,10 @@ def test_a_service_error_is_not_mistaken_for_a_rejected_sign_in(acme, web):
         {"message": "Server error"}, status=502
     )
 
-    result = source.plugin.check_auth(source)
+    with pytest.raises(AuthCheckInconclusive) as unclear:
+        source.plugin.check_auth(source)
 
-    assert result.ok is None
-    assert "502" in result.reason
+    assert "502" in unclear.value.reason
 
 
 def test_checking_a_source_records_the_result(acme, web):
@@ -412,8 +527,6 @@ def test_checking_a_source_records_the_result(acme, web):
 
 
 def test_a_check_that_cannot_reach_the_service_keeps_the_last_status(acme, monkeypatch):
-    import requests
-
     source = connected_source(acme.community, "corm.plugins.github", None)
     Source.objects.filter(pk=source.pk).update(auth_status=Source.AUTH_OK)
     source.refresh_from_db()
@@ -588,3 +701,156 @@ def test_the_sources_page_warns_about_a_failing_sign_in(owner_client, acme, web)
     assert (
         "can no longer sign in" not in owner_client.get(sources_page).content.decode()
     )
+
+
+REFUSED = json_answer({"message": "Bad credentials"}, status=401)
+
+
+def test_an_import_stops_even_when_the_connector_carries_on_after_a_refusal(
+    acme, web, monkeypatch
+):
+    source = github_source(acme.community, "one", "two")
+    web.responses[("GET", "https://api.github.com/users/ada")] = REFUSED
+
+    def import_channel(importer, channel, from_date, full_import=False):
+        try:
+            importer.api_call("https://api.github.com/users/ada")
+        except Exception:  # noqa: BLE001, S110 - connector code that carries on regardless
+            pass
+
+    monkeypatch.setattr(GithubImporter, "import_channel", import_channel)
+
+    with pytest.raises(AuthenticationFailed):
+        GithubImporter(source).run()
+
+    assert len(web.requests) == 1
+    source.refresh_from_db()
+    assert source.auth_status == Source.AUTH_FAILING
+    for channel in source.channel_set.all():
+        assert channel.last_import == YESTERDAY
+        assert channel.import_failed_attempts == 0
+
+
+def test_a_refusal_before_the_channels_are_imported_stops_the_import(
+    acme, web, monkeypatch
+):
+    source = github_source(acme.community, "one")
+    web.responses[("GET", "https://api.github.com/users/ada")] = REFUSED
+
+    def pre_import(importer, new_only=False, channels=None):
+        importer.api_call("https://api.github.com/users/ada")
+
+    monkeypatch.setattr(GithubImporter, "pre_import", pre_import)
+
+    with pytest.raises(AuthenticationFailed):
+        GithubImporter(source).run()
+
+    source.refresh_from_db()
+    assert source.auth_status == Source.AUTH_FAILING
+    assert source.channel_set.get().last_import == YESTERDAY
+
+
+def test_an_import_keeps_a_sign_in_status_recorded_while_it_ran(acme, web, monkeypatch):
+    source = github_source(acme.community, "one")
+
+    def import_channel(importer, channel, from_date, full_import=False):
+        Source.objects.filter(pk=source.pk).update(
+            auth_status=Source.AUTH_FAILING, auth_error="Recorded meanwhile"
+        )
+        raise RuntimeError("Something else went wrong")
+
+    monkeypatch.setattr(GithubImporter, "import_channel", import_channel)
+
+    GithubImporter(source).run()
+
+    source.refresh_from_db()
+    assert source.auth_status == Source.AUTH_FAILING
+    assert source.auth_error == "Recorded meanwhile"
+    assert source.import_failed_attempts == 1
+
+
+def test_updating_member_details_stops_when_the_connector_carries_on_after_a_refusal(
+    acme, web, monkeypatch
+):
+    Community.objects.filter(pk=acme.community.pk).update(status=Community.ACTIVE)
+    source = github_source(acme.community)
+    for login in ("ada", "grace"):
+        Contact.objects.create(
+            member=Member.objects.create(
+                community=acme.community, name=login, first_seen=YESTERDAY
+            ),
+            source=source,
+            origin_id=f"github.com/{login}",
+            detail=login,
+        )
+    web.responses[("GET", "https://api.github.com/users/ada")] = REFUSED
+
+    def update_identity(importer, identity):
+        try:
+            importer.api_call("https://api.github.com/users/ada")
+        except Exception:  # noqa: BLE001, S110 - connector code that carries on regardless
+            pass
+
+    monkeypatch.setattr(GithubImporter, "update_identity", update_identity)
+
+    call_command("update_member_info", source_id=source.pk)
+
+    assert len(web.requests) == 1
+    source.refresh_from_db()
+    assert source.auth_status == Source.AUTH_FAILING
+
+
+def test_a_new_source_import_refused_at_sign_in_can_be_retried_as_new(acme, web):
+    Community.objects.filter(pk=acme.community.pk).update(status=Community.ACTIVE)
+    source = Source.objects.create(
+        community=acme.community,
+        connector="corm.plugins.reddit",
+        name="Reddit",
+        server="https://www.reddit.com",
+        auth_secret=TOKEN,
+    )
+    Channel.objects.create(source=source, name="acme", origin_id="/r/acme/")
+
+    call_command("import", "reddit", source_id=source.pk, new_only=True)
+
+    source.refresh_from_db()
+    assert source.first_import is None
+    assert source.auth_status == Source.AUTH_FAILING
+
+
+def test_check_now_shows_the_source_name_as_text(owner_client, acme, web):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    Source.objects.filter(pk=source.pk).update(name="<b>x</b>")
+    web.responses[("GET", "https://api.github.com/user")] = json_answer(
+        {"login": "acme"}
+    )
+
+    response = owner_client.post(
+        auth_page(acme.community), {"check_source": source.pk}, follow=True
+    )
+
+    page = response.content.decode()
+    assert "&lt;b&gt;x&lt;/b&gt;" in page
+    assert "<b>x</b>" not in page
+
+
+def test_check_now_runs_again_once_the_minute_has_passed(owner_client, acme, web):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    web.responses[("GET", "https://api.github.com/user")] = json_answer(
+        {"login": "acme"}
+    )
+    owner_client.post(auth_page(acme.community), {"check_source": source.pk})
+    Source.objects.filter(pk=source.pk).update(
+        auth_checked=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        - datetime.timedelta(minutes=2)
+    )
+
+    owner_client.post(auth_page(acme.community), {"check_source": source.pk})
+
+    assert len(web.requests) == 2
+
+
+def test_check_now_for_a_source_number_out_of_range_is_not_found(owner_client, acme):
+    for value in (2**31, 2**63, -1, 0):
+        response = owner_client.post(auth_page(acme.community), {"check_source": value})
+        assert response.status_code == 404

@@ -283,9 +283,6 @@ class StackExchangeImporter(PluginImporter):
     def strptime(self, dtimestamp):
         return datetime.datetime.fromtimestamp(dtimestamp)
 
-    def rejects_sign_in(self, resp):
-        return stackexchange_rejects_sign_in(resp)
-
     def api_call(self, path):
         full_path = API_BASE_PATH + path
         auth_params = {
