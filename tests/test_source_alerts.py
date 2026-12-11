@@ -489,3 +489,17 @@ def test_with_every_manager_off_email_the_alert_is_still_shown(
     assert mail.outbox == []
     github.refresh_from_db()
     assert github.auth_status == Source.AUTH_FAILING
+
+
+def test_an_inactive_owner_without_a_managers_group_is_not_shown_the_alert(
+    acme, github, web
+):
+    Community.objects.filter(pk=acme.community.pk).update(managers=None)
+    User.objects.filter(pk=acme.owner.pk).update(is_active=False)
+    github.refresh_from_db()
+    refuse(web)
+
+    check_source_auth(github)
+
+    assert notified_usernames() == []
+    assert mail.outbox == []

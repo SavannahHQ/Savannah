@@ -105,10 +105,15 @@ class SourceSignInFailingEmail(EmailMessage):
 
 
 def active_managers(community):
-    """The community's active managers, or its owner when it has no managers group."""
+    """The community's active managers, or its owner when it has no managers group.
+
+    Empty when the owner's account is inactive too.
+    """
     if community.managers is not None:
         return list(community.managers.user_set.filter(is_active=True).order_by("pk"))
-    return [community.owner]
+    if community.owner.is_active:
+        return [community.owner]
+    return []
 
 
 def source_alert_recipients(community):
