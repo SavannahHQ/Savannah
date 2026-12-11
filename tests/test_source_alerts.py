@@ -359,3 +359,20 @@ def test_alerts_do_not_use_up_the_owners_daily_emails(acme, github, web, setting
 
     assert recipients() == ["olivia@example.com"]
     assert remaining_emails_allowed(acme.owner) == 5
+
+
+def test_the_check_command_refuses_a_negative_pause(acme):
+    with pytest.raises(CommandError):
+        call_command("check_source_auth", "--pause", "-1")
+
+
+def test_the_check_command_prints_a_source_name_on_one_line(acme, github, web, capsys):
+    Source.objects.filter(pk=github.pk).update(name="Acme\r\n\tfaked: working")
+    refuse(web)
+
+    run_check()
+
+    out = capsys.readouterr().out
+    assert "Acme faked: working (" in out
+    assert "\r" not in out
+    assert len([line for line in out.splitlines() if line]) == 1

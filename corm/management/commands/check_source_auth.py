@@ -1,7 +1,9 @@
+import argparse
 import time
 
 from django.core.management.base import BaseCommand, CommandError
 
+from corm.email import one_line
 from corm.models import Community, Source
 from corm.plugins import (
     AUTH_KIND_KEY,
@@ -11,6 +13,18 @@ from corm.plugins import (
 )
 
 SIGNED_IN_KINDS = (AUTH_KIND_OAUTH, AUTH_KIND_KEY)
+
+
+def pause_seconds(value):
+    try:
+        seconds = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not a number of seconds"
+        ) from None
+    if not seconds >= 0:  # also refuses nan
+        raise argparse.ArgumentTypeError("the pause cannot be negative")
+    return seconds
 
 
 class Command(BaseCommand):
@@ -36,7 +50,7 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "--pause",
-            type=float,
+            type=pause_seconds,
             default=1.0,
             help="Seconds to wait between sources (default 1).",
         )
@@ -56,7 +70,9 @@ class Command(BaseCommand):
         for source in sources:
             if source.plugin is None or source.auth_kind not in SIGNED_IN_KINDS:
                 continue
-            label = f"{source.name} ({source.connector_name}, source {source.pk})"
+            label = (
+                f"{one_line(source.name)} ({source.connector_name}, source {source.pk})"
+            )
             if options["dry_run"]:
                 self.stdout.write(f"Would check {label}")
                 continue

@@ -46,6 +46,11 @@ class EmailMessage(object):
     def render_text(self, template):
         return render_to_string(template, self.context)
 
+def one_line(text):
+    """text with control characters and runs of whitespace made single spaces."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+
+
 # Emails Savannah sends on its own account, which do not count against the daily
 # allowance of the user they are recorded as sent by.
 UNCOUNTED_CATEGORIES = ("source_sign_in_failing",)
@@ -92,7 +97,7 @@ class SourceSignInFailingEmail(EmailMessage):
     def __init__(self, source):
         super().__init__(source.community.owner, source.community)
         # One line, whatever the source is called.
-        self.subject = 'Savannah can no longer sign in for "%s"' % " ".join(source.name.split())
+        self.subject = 'Savannah can no longer sign in for "%s"' % one_line(source.name)
         self.category = "source_sign_in_failing"
         self.context.update({"source": source})
         self.text_body = "emails/source_sign_in_failing.txt"
