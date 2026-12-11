@@ -78,12 +78,13 @@ class SignInFieldsMixin:
     one that no longer works.
     """
     sign_in_fields = ("auth_secret", "auth_refresh", "auth_expires")
+    sign_in_ticks = ("has_access_token", "has_refresh_token")
 
     def get_exclude(self, request, obj=None):
         return tuple(super().get_exclude(request, obj) or ()) + self.sign_in_fields
 
     def get_readonly_fields(self, request, obj=None):
-        return tuple(super().get_readonly_fields(request, obj)) + ("has_access_token", "has_refresh_token", "auth_expires")
+        return tuple(super().get_readonly_fields(request, obj)) + self.sign_in_ticks + ("auth_expires",)
 
     @admin.display(boolean=True, description="Access token set")
     def has_access_token(self, obj):
@@ -92,6 +93,10 @@ class SignInFieldsMixin:
     @admin.display(boolean=True, description="Refresh token set")
     def has_refresh_token(self, obj):
         return bool(obj.auth_refresh)
+
+    @admin.display(boolean=True, description="API key set")
+    def has_api_key(self, obj):
+        return bool(obj.api_key)
 
 
 class UserAuthAdmin(SignInFieldsMixin, admin.ModelAdmin):
@@ -183,6 +188,8 @@ class TagAdmin(admin.ModelAdmin):
 admin.site.register(Tag, TagAdmin)
 
 class SourceAdmin(SignInFieldsMixin, admin.ModelAdmin):
+    sign_in_fields = SignInFieldsMixin.sign_in_fields + ("api_key",)
+    sign_in_ticks = SignInFieldsMixin.sign_in_ticks + ("has_api_key",)
     list_display = ("name", "enabled", "status", "icon_name", "connector", "community", "contact_count", "contribution_count", "conversation_count", "first_import", "last_import")
     list_filter = (isNotZero("import_failed_attempts", "import failures"), "connector", "community", "enabled", "first_import", "last_import")
     date_hierarchy='first_import'

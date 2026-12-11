@@ -11,6 +11,7 @@ pytestmark = pytest.mark.django_db
 TOKEN = "test-admin-access-token"  # nosec B105
 REFRESH = "test-admin-refresh-token"  # nosec B105
 SPENT = "test-spent-token"  # nosec B105
+API_KEY = "test-admin-api-key"  # nosec B105
 
 
 class FormValues(html.parser.HTMLParser):
@@ -78,20 +79,29 @@ def test_the_source_admin_form_leaves_the_sign_in_alone(admin_client, acme):
         auth_id="acme",
         auth_secret=TOKEN,
         auth_refresh=REFRESH,
+        api_key=API_KEY,
     )
     url = reverse("admin:corm_source_change", args=[source.pk])
 
     page, saved = saved_again(
-        admin_client, url, auth_secret=SPENT, auth_refresh=SPENT, name="GitHub 2"
+        admin_client,
+        url,
+        auth_secret=SPENT,
+        auth_refresh=SPENT,
+        api_key=SPENT,
+        name="GitHub 2",
     )
 
     assert TOKEN not in page.content.decode()
     assert REFRESH not in page.content.decode()
+    assert API_KEY not in page.content.decode()
+    assert "API key set" in page.content.decode()
     assert saved.status_code == 302, saved.context["adminform"].form.errors
     source.refresh_from_db()
     assert source.name == "GitHub 2"
     assert source.auth_secret == TOKEN
     assert source.auth_refresh == REFRESH
+    assert source.api_key == API_KEY
 
 
 def test_the_stored_sign_in_admin_form_leaves_the_tokens_alone(admin_client, acme):
