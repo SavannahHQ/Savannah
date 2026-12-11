@@ -635,3 +635,45 @@ def test_a_reconnect_checks_a_tracked_repository_or_project(
     assert checks[-1] == check
     source.refresh_from_db()
     assert source.auth_status == Source.AUTH_OK
+
+
+LIMITED_SIGN_INS = ["discord", "gitlab", "reddit", "stackexchange"]
+
+
+@pytest.mark.billing_on
+@pytest.mark.parametrize("name", LIMITED_SIGN_INS)
+def test_at_the_plan_limit_a_reconnect_marker_alone_does_not_start_a_sign_in(
+    globex_client, globex, web, name
+):
+    source = connected_source(globex.community, f"corm.plugins.{name}", web)
+    at_the_source_limit(globex.community)
+    globex_client.get(
+        reverse("dashboard", kwargs={"community_id": globex.community.pk})
+    )
+
+    response = globex_client.get(reverse(f"{name}_auth"), {"reconnect": source.pk})
+
+    assert response["Location"] == reverse(
+        "sources", kwargs={"community_id": globex.community.pk}
+    )
+    assert "maximum number of Sources" in shown(response)
+
+
+@pytest.mark.billing_on
+@pytest.mark.parametrize("name", LIMITED_SIGN_INS)
+def test_at_the_plan_limit_a_reconnect_for_another_source_does_not_start_a_sign_in(
+    globex_client, globex, web, name
+):
+    connector = f"corm.plugins.{name}"
+    source = connected_source(globex.community, connector, web)
+    other = connected_source(globex.community, connector, web)
+    Source.objects.filter(pk=other.pk).update(auth_id="other")
+    at_the_source_limit(globex.community)
+    globex_client.post(auth_page(globex.community), {"reconnect_source": other.pk})
+
+    response = globex_client.get(reverse(f"{name}_auth"), {"reconnect": source.pk})
+
+    assert response["Location"] == reverse(
+        "sources", kwargs={"community_id": globex.community.pk}
+    )
+    assert "maximum number of Sources" in shown(response)
