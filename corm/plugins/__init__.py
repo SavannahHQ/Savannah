@@ -210,7 +210,10 @@ def finish_reconnect(request, source, auth_secret, account=None, server=None, ac
         messages.error(request, format_html("You signed in to a different account from the one <b>{}</b> uses, so it was not changed.", source.name))
         return redirect(page)
     source.auth_secret = auth_secret
-    fields = ['auth_secret']
+    # The old status was for the old sign-in; the check below records the new one's.
+    source.auth_status = Source.AUTH_UNKNOWN
+    source.auth_error = None
+    fields = ['auth_secret', 'auth_status', 'auth_error']
     if server and server != source.server:
         source.server = server
         fields.append('server')

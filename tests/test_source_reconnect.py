@@ -475,6 +475,7 @@ def test_a_personal_sign_in_that_cannot_see_the_organisation_is_not_working(
     owner_client, acme, web
 ):
     source = connected_source(acme.community, "corm.plugins.github", web)
+    Source.objects.filter(pk=source.pk).update(auth_status=Source.AUTH_OK)
     expect_new_sign_in("corm.plugins.github", web)
     web.responses[RECONNECT_CHECKS["corm.plugins.github"]] = json_answer(
         {"message": "Not Found"}, status=404
