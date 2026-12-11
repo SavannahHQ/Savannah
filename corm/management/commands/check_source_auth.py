@@ -1,4 +1,5 @@
 import argparse
+import math
 import time
 
 from django.core.management.base import BaseCommand, CommandError
@@ -22,8 +23,8 @@ def pause_seconds(value):
         raise argparse.ArgumentTypeError(
             f"{value!r} is not a number of seconds"
         ) from None
-    if not seconds >= 0:  # also refuses nan
-        raise argparse.ArgumentTypeError("the pause cannot be negative")
+    if not (math.isfinite(seconds) and seconds >= 0):
+        raise argparse.ArgumentTypeError("the pause must be zero or more seconds")
     return seconds
 
 

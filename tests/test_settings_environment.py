@@ -691,3 +691,11 @@ def test_first_import_goes_back_max_import_history_days(acme, settings, monkeypa
     assert len(requested) == 1
     days = datetime.timedelta(days=45)
     assert before - days <= requested[0] <= after - days
+
+
+@pytest.mark.parametrize("value", ["0", "-5"])
+def test_email_timeout_must_be_at_least_a_second(value):
+    result = load_settings("EMAIL_TIMEOUT", EMAIL_TIMEOUT=value)
+
+    assert result.returncode != 0
+    assert "EMAIL_TIMEOUT" in result.stderr

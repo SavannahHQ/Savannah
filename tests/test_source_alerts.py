@@ -423,9 +423,10 @@ def test_a_manager_whose_account_is_inactive_is_not_emailed(acme, manager, githu
     assert recipients() == ["olivia@example.com"]
 
 
-def test_the_check_command_refuses_a_negative_pause(acme):
+@pytest.mark.parametrize("pause", ["-1", "inf", "nan", "soon"])
+def test_the_check_command_refuses_a_pause_that_is_not_a_number_of_seconds(acme, pause):
     with pytest.raises(CommandError):
-        call_command("check_source_auth", "--pause", "-1")
+        call_command("check_source_auth", "--pause", pause)
 
 
 def test_the_check_command_prints_a_source_name_on_one_line(acme, github, web, capsys):

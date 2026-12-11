@@ -416,6 +416,11 @@ EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL', False)
 # Seconds to wait for the mail server, so one that does not answer cannot hold up an
 # import or a sign-in check.
 EMAIL_TIMEOUT = env_int('EMAIL_TIMEOUT', 20)
+if EMAIL_TIMEOUT < 1:
+    raise ImproperlyConfigured(
+        "The environment variable EMAIL_TIMEOUT is %r. Set it to 1 second or more."
+        % EMAIL_TIMEOUT
+    )
 if EMAIL_USE_TLS and EMAIL_USE_SSL:
     raise ImproperlyConfigured(
         "EMAIL_USE_TLS and EMAIL_USE_SSL are both true. Set only one of them: "
