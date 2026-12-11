@@ -8,7 +8,7 @@ from django.db.models.fields.related import RelatedField
 from django.contrib import messages
 from django.http import JsonResponse, Http404
 from django.utils.html import format_html
-from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_POST
 from django import forms
 
@@ -147,6 +147,16 @@ class Sources(SavannahView):
                     
         return JsonResponse({"nodes":nodes, "links":links})
 
+AUTH_CHECK_INTERVAL = datetime.timedelta(minutes=1)
+
+
+def claim_auth_check(source):
+    """Claim this minute's check of the source; False if it was checked less than a minute ago."""
+    now = datetime.datetime.utcnow()
+    claimed = Source.objects.filter(pk=source.pk).filter(Q(auth_checked__isnull=True) | Q(auth_checked__lte=now - AUTH_CHECK_INTERVAL)).update(auth_checked=now)
+    return claimed == 1
+
+
 AUTH_KIND_NAMES = {
     AUTH_KIND_OAUTH: "Connected account",
     AUTH_KIND_KEY: "API key",
@@ -156,7 +166,7 @@ AUTH_KIND_NAMES = {
 
 class SourceAuth(SavannahView):
     """Whether each of a community's sources can still sign in to its service."""
-    CHECK_INTERVAL = datetime.timedelta(minutes=1)
+    CHECK_INTERVAL = AUTH_CHECK_INTERVAL
     # Source ids are PostgreSQL integers.
     LARGEST_ID = 2**31 - 1
 
@@ -173,10 +183,7 @@ class SourceAuth(SavannahView):
         return sources
 
     def start_check(self, source):
-        """Claim this minute's check of the source; False if it was checked less than a minute ago."""
-        now = datetime.datetime.utcnow()
-        claimed = Source.objects.filter(pk=source.pk).filter(Q(auth_checked__isnull=True) | Q(auth_checked__lte=now - self.CHECK_INTERVAL)).update(auth_checked=now)
-        return claimed == 1
+        return claim_auth_check(source)
 
     def posted_source(self, request, field):
         try:
@@ -238,6 +245,7 @@ class SourceKey(SavannahView):
         if self.source.auth_kind != AUTH_KIND_KEY or self.source.plugin is None:
             raise Http404("No such source")
 
+    @sensitive_variables('key', 'trial')
     def try_key(self, request, key):
         """Save the key if the service accepts it; say why not if it does not."""
         source = self.source
@@ -260,11 +268,15 @@ class SourceKey(SavannahView):
     @login_required
     @require_POST
     @sensitive_post_parameters('auth_secret')
+    @sensitive_variables('form')
     def as_view(request, community_id, source_id):
         view = SourceKey(request, community_id, source_id)
         form = SourceKeyForm(request.POST)
         if form.is_valid():
-            view.try_key(request, form.cleaned_data['auth_secret'])
+            if claim_auth_check(view.source):
+                view.try_key(request, form.cleaned_data['auth_secret'])
+            else:
+                messages.info(request, format_html("<b>{}</b> was checked less than a minute ago. Try the new key again shortly.", view.source.name))
         else:
             messages.error(request, format_html("Enter the new key for <b>{}</b>.", view.source.name))
         return redirect('source_auth', community_id=view.community.id)

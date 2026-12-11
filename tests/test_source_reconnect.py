@@ -394,6 +394,28 @@ def test_only_key_sources_take_a_new_key(owner_client, acme, web):
     assert source.auth_secret == TOKEN
 
 
+def test_a_new_key_can_be_tried_once_a_minute(owner_client, acme, web):
+    source = connected_source(acme.community, "corm.plugins.discourse", web)
+    web.responses[DISCOURSE["request"]] = DISCOURSE["rejected"]
+    owner_client.post(key_page(source), {"auth_secret": "test-first-try"})
+    tried = len(web.requests)
+
+    response = owner_client.post(
+        key_page(source), {"auth_secret": NEW_KEY}, follow=True
+    )
+
+    assert len(web.requests) == tried
+    source.refresh_from_db()
+    assert source.auth_secret == TOKEN
+    assert "less than a minute ago" in response.content.decode()
+
+
+def test_a_new_key_is_kept_out_of_error_reports():
+    from frontendv2.views.sources import SourceKey
+
+    assert "key" in SourceKey.try_key.sensitive_variables
+
+
 def test_the_sign_ins_page_never_shows_a_key(owner_client, acme, web):
     source = connected_source(acme.community, "corm.plugins.discourse", web)
 
