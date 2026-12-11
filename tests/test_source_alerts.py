@@ -439,3 +439,53 @@ def test_the_check_command_prints_a_source_name_on_one_line(acme, github, web, c
     assert "Acme faked: working (" in out
     assert "\r" not in out
     assert len([line for line in out.splitlines() if line]) == 1
+
+
+def notified_usernames():
+    notified = Notification.objects.filter(verb="can no longer sign in to import into")
+    return sorted(n.recipient.username for n in notified)
+
+
+def test_a_manager_who_turned_emails_off_is_still_shown_the_alert(
+    acme, manager, github, web
+):
+    """send_notifications is the "Send emails" setting: it does not hide the bell."""
+    ManagerProfile.objects.create(
+        user=manager, community=acme.community, send_notifications=False
+    )
+    refuse(web)
+
+    check_source_auth(github)
+
+    assert notified_usernames() == ["maria", "olivia"]
+    assert recipients() == ["olivia@example.com"]
+
+
+def test_a_manager_whose_account_is_inactive_is_not_shown_the_alert(
+    acme, manager, github, web
+):
+    User.objects.filter(pk=manager.pk).update(is_active=False)
+    refuse(web)
+
+    check_source_auth(github)
+
+    assert notified_usernames() == ["olivia"]
+
+
+def test_with_every_manager_off_email_the_alert_is_still_shown(
+    acme, manager, github, web
+):
+    for user in (acme.owner, manager):
+        ManagerProfile.objects.update_or_create(
+            user=user,
+            community=acme.community,
+            defaults={"send_notifications": False},
+        )
+    refuse(web)
+
+    check_source_auth(github)
+
+    assert notified_usernames() == ["maria", "olivia"]
+    assert mail.outbox == []
+    github.refresh_from_db()
+    assert github.auth_status == Source.AUTH_FAILING

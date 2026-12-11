@@ -104,8 +104,19 @@ class SourceSignInFailingEmail(EmailMessage):
         self.html_body = "emails/source_sign_in_failing.html"
 
 
-def source_alert_addresses(community):
-    """Where to email each of the community's managers who has not turned emails off."""
+def active_managers(community):
+    """The community's active managers, or its owner when it has no managers group."""
+    if community.managers is not None:
+        return list(community.managers.user_set.filter(is_active=True).order_by("pk"))
+    return [community.owner]
+
+
+def source_alert_recipients(community):
+    """The community's active managers who have not turned emails off.
+
+    A list of (user, profile) pairs, where profile is the user's ManagerProfile for the
+    community, or None when they have no profile yet.
+    """
     from corm.models import ManagerProfile
 
     if community.managers is not None:
@@ -113,11 +124,19 @@ def source_alert_addresses(community):
     else:
         users = User.objects.filter(pk=community.owner_id, is_active=True)
     profiles = {profile.user_id: profile for profile in ManagerProfile.objects.filter(community=community)}
-    addresses = []
+    recipients = []
     for user in users.order_by("pk"):
         profile = profiles.get(user.pk)
         if profile is not None and not profile.send_notifications:
             continue
+        recipients.append((user, profile))
+    return recipients
+
+
+def source_alert_addresses(community):
+    """Where to email each of the community's managers who has not turned emails off."""
+    addresses = []
+    for user, profile in source_alert_recipients(community):
         address = profile.email if profile is not None else user.email
         if address and address not in addresses:
             addresses.append(address)
@@ -134,15 +153,19 @@ def alert_managers_of_failing_sign_in(source):
 
     community = source.community
     link = reverse("source_auth", kwargs={"community_id": community.pk})
-    notify.send(
-        source,
-        recipient=community.managers or community.owner,
-        verb="can no longer sign in to import into",
-        target=community,
-        level="error",
-        icon_name="fas fa-key",
-        link=link,
-    )
+    # Every active manager sees it in Savannah: send_notifications is the "Send emails"
+    # setting, which only the email below honours.
+    users = active_managers(community)
+    if users:
+        notify.send(
+            source,
+            recipient=users,
+            verb="can no longer sign in to import into",
+            target=community,
+            level="error",
+            icon_name="fas fa-key",
+            link=link,
+        )
     addresses = source_alert_addresses(community)
     if addresses:
         SourceSignInFailingEmail(source).send(addresses)
