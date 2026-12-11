@@ -361,6 +361,68 @@ def test_alerts_do_not_use_up_the_owners_daily_emails(acme, github, web, setting
     assert remaining_emails_allowed(acme.owner) == 5
 
 
+def test_a_source_name_cannot_add_lines_or_recipients_to_the_email(acme, github, web):
+    Source.objects.filter(pk=github.pk).update(name="Acme\r\nBcc: x@example.com")
+    github.refresh_from_db()
+    refuse(web)
+
+    check_source_auth(github)
+
+    (message,) = mail.outbox
+    assert "\n" not in message.subject and "\r" not in message.subject
+    assert message.recipients() == ["olivia@example.com"]
+    assert message.bcc == []
+    assert message.message().get("Bcc") is None
+
+
+def test_a_source_name_is_escaped_in_the_html_email(acme, github, web):
+    Source.objects.filter(pk=github.pk).update(name="<script>alert(1)</script>")
+    github.refresh_from_db()
+    refuse(web)
+
+    check_source_auth(github)
+
+    (message,) = mail.outbox
+    html = message.alternatives[0][0]
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_an_alert_that_fails_does_not_change_how_an_import_stops(
+    acme, web, monkeypatch
+):
+    from test_source_auth import github_source
+
+    from corm.plugins.github import GithubImporter
+
+    def broken(source):
+        raise RuntimeError("mail server went away")
+
+    monkeypatch.setattr("corm.email.alert_managers_of_failing_sign_in", broken)
+    source = github_source(acme.community, "one")
+    web.responses[("GET", "https://api.github.com/repos/acme/one/issues")] = (
+        json_answer({"message": "Bad credentials"}, status=401)
+    )
+
+    from corm.plugins import AuthenticationFailed
+
+    with pytest.raises(AuthenticationFailed):
+        GithubImporter(source).run()
+
+    source.refresh_from_db()
+    assert source.auth_status == Source.AUTH_FAILING
+    assert source.auth_alerted is not None
+
+
+def test_a_manager_whose_account_is_inactive_is_not_emailed(acme, manager, github, web):
+    User.objects.filter(pk=manager.pk).update(is_active=False)
+    refuse(web)
+
+    check_source_auth(github)
+
+    assert recipients() == ["olivia@example.com"]
+
+
 def test_the_check_command_refuses_a_negative_pause(acme):
     with pytest.raises(CommandError):
         call_command("check_source_auth", "--pause", "-1")
