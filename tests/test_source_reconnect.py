@@ -121,11 +121,21 @@ def auth_page(community):
     return reverse("source_auth", kwargs={"community_id": community.pk})
 
 
-# After a reconnect, GitHub and GitLab check the organisation or group itself, so a
-# sign-in that cannot see it does not pass as working.
+# After a reconnect, GitHub and GitLab check one of the source's repositories or
+# projects. A source with none yet is checked by its account or group instead.
 RECONNECT_CHECKS = {
-    "corm.plugins.github": ("GET", "https://api.github.com/orgs/acme"),
+    "corm.plugins.github": ("GET", "https://api.github.com/users/acme"),
     "corm.plugins.gitlab": ("GET", "https://gitlab.com/api/v4/groups/acme"),
+}
+TRACKED_CHANNELS = {
+    "corm.plugins.github": (
+        "https://github.com/acme/one",
+        ("GET", "https://api.github.com/repos/acme/one"),
+    ),
+    "corm.plugins.gitlab": (
+        "acme/one",
+        ("GET", "https://gitlab.com/api/v4/projects/acme%2Fone"),
+    ),
 }
 
 
@@ -187,6 +197,9 @@ def test_reconnect_keeps_the_sources_history(owner_client, acme, web):
         name="one", origin_id="https://github.com/acme/one"
     )
     expect_new_sign_in("corm.plugins.github", web)
+    web.responses[TRACKED_CHANNELS["corm.plugins.github"][1]] = json_answer(
+        {"full_name": "acme/one"}
+    )
 
     sign_in_again(owner_client, start_reconnect(owner_client, source))
 
@@ -459,7 +472,7 @@ def test_the_sign_ins_page_never_shows_a_key(owner_client, acme, web):
 
 
 @pytest.mark.parametrize("connector", sorted(RECONNECT_CHECKS))
-def test_a_reconnect_checks_the_organisation_or_group(
+def test_a_reconnect_without_channels_checks_the_account_or_group(
     owner_client, acme, web, connector
 ):
     source = connected_source(acme.community, connector, web)
@@ -604,3 +617,21 @@ def test_reconnect_and_enable_without_billing_enables_the_source(
 
     assert source.auth_secret == NEW_TOKEN
     assert source.enabled
+
+
+@pytest.mark.parametrize("connector", sorted(TRACKED_CHANNELS))
+def test_a_reconnect_checks_a_tracked_repository_or_project(
+    owner_client, acme, web, connector
+):
+    source = connected_source(acme.community, connector, web)
+    origin_id, check = TRACKED_CHANNELS[connector]
+    source.channel_set.create(name="one", origin_id=origin_id)
+    expect_new_sign_in(connector, web)
+    web.responses[check] = json_answer({"id": 1})
+
+    sign_in_again(owner_client, start_reconnect(owner_client, source))
+
+    checks = [(r.method, r.url.partition("?")[0]) for r in web.requests]
+    assert checks[-1] == check
+    source.refresh_from_db()
+    assert source.auth_status == Source.AUTH_OK

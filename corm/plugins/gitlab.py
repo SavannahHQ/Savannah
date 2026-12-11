@@ -20,6 +20,7 @@ TOKEN_URL = 'https://gitlab.com/oauth/token'
 GITLAB_OWNER_GROUPS_URL = 'https://gitlab.com/api/v4/groups?min_access_level=10'
 GITLAB_SELF_URL = '/api/v4/user'
 GITLAB_GROUP_URL = '/api/v4/groups/%(group_id)s'
+GITLAB_PROJECT_URL = '/api/v4/projects/%(project_id)s'
 GITLAB_GROUP_PROJECTS_URL = '/api/v4/groups/%(group_id)s/projects?include_subgroups=true'
 GITLAB_ISSUES_URL = '/api/v4/projects/%(project_id)s/issues?order_by=updated_at&updated_after=%(updated_after)s'
 GITLAB_ISSUE_COMMENTS = '/api/v4/projects/%(project_id)s/issues/%(iid)s/discussions'
@@ -189,9 +190,17 @@ class GitlabPlugin(BasePlugin):
     source_identity_ignores_case = True
 
     def check_reconnected_auth(self, source):
-        # The source's auth_id is the group whose projects it imports.
+        # Reading one of the projects the source tracks shows that the new sign-in can
+        # reach what the source imports. With no projects tracked yet, reading the group
+        # (the source's auth_id) shows that the sign-in can see the group.
+        headers = {'Authorization': f'Bearer {source.auth_secret}'}
+        channel = source.channel_set.order_by('id').first()
+        if channel is not None:
+            project = urllib.parse.quote(channel.origin_id, safe='')
+            self.auth_check_request(source.server + GITLAB_PROJECT_URL % {'project_id': project}, headers=headers)
+            return
         group = urllib.parse.quote(source.auth_id or '', safe='')
-        self.auth_check_request(source.server + GITLAB_GROUP_URL % {'group_id': group}, headers={'Authorization': f'Bearer {source.auth_secret}'})
+        self.auth_check_request(source.server + GITLAB_GROUP_URL % {'group_id': group}, headers=headers)
 
     def get_channels(self, source):
         channels = []

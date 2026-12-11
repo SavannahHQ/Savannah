@@ -15,7 +15,7 @@ from frontendv2.views import SavannahView
 
 GITHUB_SELF_URL = 'https://api.github.com/user'
 GITHUB_USER_URL = 'https://api.github.com/users/%(username)s'
-GITHUB_ORG_URL = 'https://api.github.com/orgs/%(org)s'
+GITHUB_REPO_URL = 'https://api.github.com/repos/%(owner)s/%(repo)s'
 GITHUB_OWNER_ORGS_URL = 'https://api.github.com/user/orgs'
 GITHUB_MEMBER_ORGS_URL = 'https://api.github.com/users/%(username)s/orgs'
 GITHUB_ISSUES_URL = 'https://api.github.com/repos/%(owner)s/%(repo)s/issues?state=all&since=%(since)s&page=%(page)s'
@@ -197,9 +197,19 @@ class GithubPlugin(BasePlugin):
     source_identity_ignores_case = True
 
     def check_reconnected_auth(self, source):
-        # The source's auth_id is the organisation whose repositories it imports.
-        org = urllib.parse.quote(source.auth_id or '', safe='')
-        self.auth_check_request(GITHUB_ORG_URL % {'org': org}, headers={'Authorization': f'token {source.auth_secret}'})
+        # Reading one of the repositories the source tracks shows that the new sign-in
+        # can reach what the source imports, which a personal sign-in may not. With no
+        # repositories tracked yet, it only shows that the sign-in works and the
+        # organisation exists.
+        headers = {'Authorization': f'token {source.auth_secret}'}
+        for channel in source.channel_set.order_by('id')[:1]:
+            parts = urllib.parse.urlsplit(channel.origin_id).path.strip('/').split('/')
+            if len(parts) >= 2:
+                owner, repo = (urllib.parse.quote(part, safe='') for part in parts[:2])
+                self.auth_check_request(GITHUB_REPO_URL % {'owner': owner, 'repo': repo}, headers=headers)
+                return
+        owner = urllib.parse.quote(source.auth_id or '', safe='')
+        self.auth_check_request(GITHUB_USER_URL % {'username': owner}, headers=headers)
 
     def get_channels(self, source):
         channels = []
