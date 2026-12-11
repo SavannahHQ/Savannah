@@ -46,6 +46,7 @@ VARIABLES = (
     "EMAIL_HOST_PASSWORD",
     "EMAIL_USE_TLS",
     "EMAIL_USE_SSL",
+    "EMAIL_TIMEOUT",
     "DEFAULT_FROM_EMAIL",
     "SERVER_EMAIL",
     "ADMINS",
@@ -234,6 +235,7 @@ def test_without_variables_the_development_defaults_stay():
         "EMAIL_BACKEND",
         "EMAIL_HOST",
         "EMAIL_PORT",
+        "EMAIL_TIMEOUT",
         "DEFAULT_FROM_EMAIL",
         "SERVER_EMAIL",
         "ADMINS",
@@ -266,6 +268,8 @@ def test_without_variables_the_development_defaults_stay():
     assert values["SERVER_EMAIL"] == MISSING
     assert values["EMAIL_HOST"] == "localhost"
     assert values["EMAIL_PORT"] == 25
+    # A mail server that does not answer cannot hold up an import or a check for long.
+    assert values["EMAIL_TIMEOUT"] == 20
     assert values["DEFAULT_FROM_EMAIL"] == "SavannahHQ <noreply@savannahhq.com>"
     assert values["ADMINS"] == []
     # Nothing of production is switched on.
@@ -569,6 +573,7 @@ def test_email():
         "EMAIL_HOST_PASSWORD",
         "EMAIL_USE_TLS",
         "EMAIL_USE_SSL",
+        "EMAIL_TIMEOUT",
         "DEFAULT_FROM_EMAIL",
         "SERVER_EMAIL",
         "ADMINS",
@@ -577,6 +582,7 @@ def test_email():
         EMAIL_HOST_USER="savannah",
         EMAIL_HOST_PASSWORD="smtp-password",
         EMAIL_USE_TLS="true",
+        EMAIL_TIMEOUT="5",
         DEFAULT_FROM_EMAIL="Savannah <savannah@example.org>",
         SERVER_EMAIL="errors@example.org",
         ADMINS="Ada Lovelace <ada@example.org>",
@@ -589,6 +595,7 @@ def test_email():
         "EMAIL_HOST_PASSWORD": "smtp-password",
         "EMAIL_USE_TLS": True,
         "EMAIL_USE_SSL": False,
+        "EMAIL_TIMEOUT": 5,
         "DEFAULT_FROM_EMAIL": "Savannah <savannah@example.org>",
         "SERVER_EMAIL": "errors@example.org",
         "ADMINS": [["Ada Lovelace", "ada@example.org"]],

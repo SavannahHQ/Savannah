@@ -118,7 +118,7 @@ For production, set at least:
 | `DJANGO_ALLOWED_HOSTS` | none | Host names Savannah answers to, separated by commas. |
 | `SITE_ROOT`, `SITE_DOMAIN`, `SITE_NAME` | `https://savannahcrm.com`, `savannahcrm.com`, `Savannah CRM` | The address Savannah is reached at, with no slash at the end, its host name, and the name shown in pages and emails. |
 | `DATABASE_HOST` | none | Setting it makes Savannah use PostgreSQL instead of SQLite, with `DATABASE_PORT` (`5432`), `DATABASE_NAME` (`savannah`), `DATABASE_USER` (`savannah`), `DATABASE_PASSWORD` and `DATABASE_CONN_MAX_AGE` (`0` seconds). |
-| `EMAIL_HOST` | `localhost` | The SMTP server, with `EMAIL_PORT` (`25`), `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and `EMAIL_USE_TLS` or `EMAIL_USE_SSL` (both `false`). `EMAIL_BACKEND` replaces SMTP with another Django email backend. |
+| `EMAIL_HOST` | `localhost` | The SMTP server, with `EMAIL_PORT` (`25`), `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and `EMAIL_USE_TLS` or `EMAIL_USE_SSL` (both `false`). `EMAIL_TIMEOUT` (`20`) is how many seconds to wait for the server. `EMAIL_BACKEND` replaces SMTP with another Django email backend. |
 | `DEFAULT_FROM_EMAIL`, `SERVER_EMAIL` | `SavannahHQ <noreply@savannahhq.com>`, `root@localhost` | The sender of Savannah's emails and of error reports. |
 | `ADMINS` | none | Who receives error reports and is told about new communities, as `Name <name@example.org>, Other <other@example.org>`. |
 

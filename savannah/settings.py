@@ -413,6 +413,9 @@ EMAIL_HOST_USER = env_str('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = env_str('EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS', False)
 EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL', False)
+# Seconds to wait for the mail server, so one that does not answer cannot hold up an
+# import or a sign-in check.
+EMAIL_TIMEOUT = env_int('EMAIL_TIMEOUT', 20)
 if EMAIL_USE_TLS and EMAIL_USE_SSL:
     raise ImproperlyConfigured(
         "EMAIL_USE_TLS and EMAIL_USE_SSL are both true. Set only one of them: "
