@@ -207,7 +207,7 @@ class MeetupPlugin(BasePlugin):
 
     def check_auth(self, source):
         headers = {'Authorization': f'Bearer {source.auth_secret}', 'Content-Type': 'application/json'}
-        return self.auth_check_request(MEETUP_API_ROOT, method='POST', headers=headers, data=json.dumps({'query': MEETUP_SELF_ID_QUERY}))
+        self.auth_check_request(MEETUP_API_ROOT, method='POST', headers=headers, data=json.dumps({'query': MEETUP_SELF_ID_QUERY}))
 
     def get_channels(self, source):
         # TODO: Find a better way to distinguish ProNetwork ids from Group ids

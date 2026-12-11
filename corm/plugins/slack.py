@@ -271,7 +271,7 @@ class SlackPlugin(BasePlugin):
         return data is not None and data.get('ok') is True
 
     def check_auth(self, source):
-        return self.auth_check_request(AUTH_TEST_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
+        self.auth_check_request(AUTH_TEST_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
 
     def get_channels(self, source):
         channels = []

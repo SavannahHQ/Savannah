@@ -175,7 +175,7 @@ class GitlabPlugin(BasePlugin):
         return AUTH_KIND_OAUTH
 
     def check_auth(self, source):
-        return self.auth_check_request(source.server + GITLAB_SELF_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
+        self.auth_check_request(source.server + GITLAB_SELF_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
 
     def get_channels(self, source):
         channels = []

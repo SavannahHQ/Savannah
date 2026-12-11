@@ -121,7 +121,7 @@ class DiscoursePlugin(BasePlugin):
 
     def check_auth(self, source):
         headers = {'Api-Key': source.auth_secret, 'Api-Username': source.auth_id}
-        return self.auth_check_request(source.server.rstrip('/') + DISCOURSE_USER_URL % {'username': source.auth_id}, headers=headers)
+        self.auth_check_request(source.server.rstrip('/') + DISCOURSE_USER_URL % {'username': source.auth_id}, headers=headers)
 
     def get_channels(self, source):
         importer = DiscourseImporter(source)

@@ -427,7 +427,7 @@ class SalesforcePlugin(BasePlugin):
             source = refresh_auth(source)
         except RuntimeError:
             raise AuthCheckInconclusive("The service could not renew the sign-in just now")
-        return self.auth_check_request(source.server + USERINFO_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
+        self.auth_check_request(source.server + USERINFO_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
 
     def get_channels(self, source):
         channels = [{

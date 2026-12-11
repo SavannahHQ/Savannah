@@ -851,6 +851,11 @@ class Source(models.Model):
         self.auth_error = (reason or "")[:self.AUTH_ERROR_LENGTH] or None
         self.save(update_fields=["auth_status", "auth_checked", "auth_error"])
 
+    def record_auth_checked(self):
+        """Note that the sign-in was checked, without changing its status or reason."""
+        self.auth_checked = datetime.datetime.utcnow()
+        self.save(update_fields=["auth_checked"])
+
     @property
     def auth_kind(self):
         plugin = self.plugin

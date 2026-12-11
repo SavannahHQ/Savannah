@@ -156,7 +156,7 @@ class RedditPlugin(BasePlugin):
         except RuntimeError:
             raise AuthCheckInconclusive("The service could not renew the sign-in just now")
         headers = {'User-Agent': user_agent(), 'Authorization': f'bearer {source.auth_secret}'}
-        return self.auth_check_request(OAUTH_IDENTITY_URL, headers=headers)
+        self.auth_check_request(OAUTH_IDENTITY_URL, headers=headers)
 
     def search_channels(self, source, search):
         return self.get_channels(source, search)

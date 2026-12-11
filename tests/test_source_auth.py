@@ -541,7 +541,64 @@ def test_a_check_that_cannot_reach_the_service_keeps_the_last_status(acme, monke
     source.refresh_from_db()
     assert source.auth_status == Source.AUTH_OK
     assert source.auth_checked is not None
-    assert TOKEN not in source.auth_error
+    assert source.auth_error is None
+
+
+def test_an_inconclusive_check_keeps_a_failing_status_and_its_reason(acme, web):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    Source.objects.filter(pk=source.pk).update(
+        auth_status=Source.AUTH_FAILING,
+        auth_error="The service refused the sign-in (HTTP 401)",
+        auth_checked=YESTERDAY,
+    )
+    source.refresh_from_db()
+    web.responses[("GET", "https://api.github.com/user")] = json_answer(
+        {"message": "Server error"}, status=502
+    )
+
+    outcome, reason = check_source_auth(source)
+
+    source.refresh_from_db()
+    assert "502" in reason
+    assert source.auth_status == Source.AUTH_FAILING
+    assert source.auth_error == "The service refused the sign-in (HTTP 401)"
+    assert source.auth_checked > YESTERDAY
+
+
+def test_a_slack_channel_that_cannot_be_found_does_not_stop_the_import(acme, web):
+    source = Source.objects.create(
+        community=acme.community,
+        connector="corm.plugins.slack",
+        name="Slack",
+        server="https://acme.slack.com",
+        auth_id="T9TK3CUKW",
+        auth_secret=TOKEN,
+    )
+    for name in ("general", "random"):
+        Channel.objects.create(
+            source=source, name=name, origin_id=name.upper(), last_import=YESTERDAY
+        )
+    no_more = {"next_cursor": ""}
+    web.responses[("GET", "https://slack.com/api/team.info")] = json_answer(
+        {"ok": True, "team": {"domain": "acme"}}
+    )
+    web.responses[("GET", "https://slack.com/api/conversations.list")] = json_answer(
+        {"ok": True, "channels": [], "response_metadata": no_more}
+    )
+    web.responses[("GET", "https://slack.com/api/users.list")] = json_answer(
+        {"ok": True, "members": [], "response_metadata": no_more}
+    )
+    web.responses[("GET", "https://slack.com/api/conversations.history")] = (
+        json_answer({"ok": False, "error": "channel_not_found"})
+    )
+
+    SlackImporter(source).run()
+
+    source.refresh_from_db()
+    assert source.auth_status == Source.AUTH_UNKNOWN
+    histories = [r for r in web.requests if "conversations.history" in r.url]
+    assert len(histories) == 2
+    assert [c.import_failed_attempts for c in source.channel_set.all()] == [1, 1]
 
 
 def test_a_slack_import_stops_when_slack_says_the_token_was_revoked(acme, web):

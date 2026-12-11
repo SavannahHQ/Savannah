@@ -208,7 +208,7 @@ class StackExchangePlugin(BasePlugin):
             'key': getattr(settings, 'STACKEXCHANGE_CLIENT_KEY', None),
             'access_token': source.auth_secret,
         }
-        return self.auth_check_request(API_BASE_PATH + SELF_URL, params=params)
+        self.auth_check_request(API_BASE_PATH + SELF_URL, params=params)
 
     def search_channels(self, source, text):
         channels = []

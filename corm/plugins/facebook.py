@@ -196,7 +196,7 @@ class FacebookPlugin(BasePlugin):
         return facebook_rejects_sign_in(resp)
 
     def check_auth(self, source):
-        return self.auth_check_request(FACEBOOK_ME_URL, headers={'Authorization': f'Bearer {source.auth_secret}'}, params={'fields': 'id'})
+        self.auth_check_request(FACEBOOK_ME_URL, headers={'Authorization': f'Bearer {source.auth_secret}'}, params={'fields': 'id'})
 
     def get_channels(self, source):
         channels = [

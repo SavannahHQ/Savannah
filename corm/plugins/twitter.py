@@ -145,7 +145,9 @@ class TwitterPlugin(BasePlugin):
             source = refresh_auth(source)
         except RuntimeError:
             raise AuthCheckInconclusive("The service could not renew the sign-in just now")
-        return self.auth_check_request(TWITTER_ME_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
+        # Twitter is taken to answer a refused token with 401, like the other services.
+        # That has not been confirmed against the live API.
+        self.auth_check_request(TWITTER_ME_URL, headers={'Authorization': f'Bearer {source.auth_secret}'})
 
     def search_channels(self, source, text):
         source = refresh_auth(source)

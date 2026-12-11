@@ -182,7 +182,7 @@ class GithubPlugin(BasePlugin):
         return AUTH_KIND_OAUTH
 
     def check_auth(self, source):
-        return self.auth_check_request(GITHUB_SELF_URL, headers={'Authorization': f'token {source.auth_secret}'})
+        self.auth_check_request(GITHUB_SELF_URL, headers={'Authorization': f'token {source.auth_secret}'})
 
     def get_channels(self, source):
         channels = []

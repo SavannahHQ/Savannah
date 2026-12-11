@@ -71,7 +71,8 @@ def check_source_auth(source):
     else:
         source.record_auth(source.AUTH_OK)
         return source.AUTH_OK, None
-    source.record_auth(source.auth_status, reason)
+    # The check could not tell, so the status and its reason stay as they were.
+    source.record_auth_checked()
     return CHECK_INCONCLUSIVE, reason
 
 
@@ -147,7 +148,7 @@ class BasePlugin:
         Returns None when the sign-in works, raises AuthenticationFailed when the
         service refuses it, and AuthCheckInconclusive when it cannot tell.
         """
-        return None
+        return
 
     def rejects_sign_in(self, resp):
         """Whether the service's answer says it no longer accepts the sign-in."""
@@ -168,7 +169,7 @@ class BasePlugin:
         if self.rejects_sign_in(resp):
             raise AuthenticationFailed(status_code=resp.status_code)
         if self.accepts_sign_in(resp):
-            return None
+            return
         if self.auth_check_shows_status:
             raise AuthCheckInconclusive(f"The service gave an unexpected answer (HTTP {resp.status_code})")
         raise AuthCheckInconclusive("The service gave an unexpected answer")
