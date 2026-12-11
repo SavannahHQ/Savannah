@@ -66,13 +66,14 @@ def needs_refresh(signed_in):
     return bool(signed_in.auth_refresh and signed_in.auth_expires) and signed_in.auth_expires <= datetime.datetime.utcnow() + REFRESH_MARGIN
 
 
-def request_new_token(refresh_token):
+def request_new_token(refresh_token, source_id):
     """Swap a refresh token for a new access token and refresh token.
 
     GitHub answers errors with HTTP 200 and an error field. Raises
     AuthenticationFailed when GitHub refuses the refresh token, and
     AuthCheckInconclusive when the answer says nothing either way. Why is logged
-    with GitHub's error code or the HTTP status, never its description or a token.
+    with the source's id and GitHub's error code or the HTTP status, never its
+    description or a token.
     """
     try:
         resp = requests.post(
@@ -88,27 +89,27 @@ def request_new_token(refresh_token):
             allow_redirects=False,
         )
     except requests.RequestException as e:
-        logger.warning("GitHub could not be reached to renew a sign-in: %s", type(e).__name__)
+        logger.warning("GitHub could not be reached to renew the sign-in for source %s: %s", source_id, type(e).__name__)
         raise AuthCheckInconclusive("Could not reach the service") from None
     if resp.status_code != 200:
-        logger.warning("GitHub would not renew a sign-in: HTTP %s", resp.status_code)
+        logger.warning("GitHub would not renew the sign-in for source %s: HTTP %s", source_id, resp.status_code)
         raise AuthCheckInconclusive(f"The service could not renew the sign-in just now (HTTP {resp.status_code})")
     try:
         token = resp.json()
     except ValueError:
         token = None
     if not isinstance(token, dict):
-        logger.warning("GitHub would not renew a sign-in: the answer was not JSON")
+        logger.warning("GitHub would not renew the sign-in for source %s: the answer was not JSON", source_id)
         raise AuthCheckInconclusive("The service could not renew the sign-in just now")
     error = token.get('error')
     if error:
         # Kept to one short line of plain characters.
-        logger.warning("GitHub would not renew a sign-in: %s", ERROR_CODE_CHARACTERS.sub('?', str(error))[:64])
-        if error in REFUSED_REFRESH_ERRORS:
+        logger.warning("GitHub would not renew the sign-in for source %s: %s", source_id, ERROR_CODE_CHARACTERS.sub('?', str(error))[:64])
+        if isinstance(error, str) and error in REFUSED_REFRESH_ERRORS:
             raise AuthenticationFailed("The service would not renew the sign-in")
         raise AuthCheckInconclusive("The service could not renew the sign-in just now")
     if not token.get('access_token'):
-        logger.warning("GitHub would not renew a sign-in: the answer had no access token")
+        logger.warning("GitHub would not renew the sign-in for source %s: the answer had no access token", source_id)
         raise AuthCheckInconclusive("The service could not renew the sign-in just now")
     return token
 
@@ -144,7 +145,7 @@ def refresh_auth(source, refused=False):
         else:
             if not current.auth_refresh:
                 raise AuthenticationFailed("Savannah has no renewable sign-in for this source")
-            fields = token_fields(request_new_token(current.auth_refresh))
+            fields = token_fields(request_new_token(current.auth_refresh, source.pk))
             renewed = [row.pk for row in locked if row.auth_refresh == current.auth_refresh]
             Source.objects.filter(pk__in=renewed).update(**fields)
             UserAuthCredentials.objects.filter(connector=CONNECTOR, auth_refresh=current.auth_refresh).update(**fields)

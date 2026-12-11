@@ -10,6 +10,7 @@ from django.contrib.messages import get_messages
 from django.core.management import call_command
 from django.db import connection
 from django.urls import reverse
+from notifications.models import Notification
 from test_source_auth import YESTERDAY, json_answer
 from test_source_reconnect import sign_in_again, start_reconnect
 
@@ -581,7 +582,9 @@ def test_a_renewal_that_cannot_reach_github_is_logged_without_tokens(
         for record in caplog.records
         if record.levelno == logging.WARNING and record.name == github.__name__
     ]
-    assert warnings == ["GitHub could not be reached to renew a sign-in: Timeout"]
+    assert warnings == [
+        f"GitHub could not be reached to renew the sign-in for source {source.pk}: Timeout"
+    ]
     for secret in SECRETS:
         assert secret not in caplog.text
 
@@ -913,3 +916,78 @@ def test_updating_member_details_skips_a_source_whose_renewal_cannot_finish(
     source.refresh_from_db()
     assert source.auth_status == Source.AUTH_OK
     assert source.auth_refresh == OLD_REFRESH
+
+
+def test_an_error_that_is_not_text_is_inconclusive(acme, web, github_app):
+    source = expiring_source(acme.community, now() - datetime.timedelta(days=1))
+    web.responses[("POST", TOKEN_URL)] = json_answer({"error": ["x"]})
+
+    outcome, reason = check_source_auth(source)
+
+    assert outcome == CHECK_INCONCLUSIVE
+    assert reason == "The service could not renew the sign-in just now"
+
+
+def test_the_logged_error_code_is_one_short_line(acme, web, github_app, caplog):
+    caplog.set_level(logging.WARNING)
+    source = expiring_source(acme.community, now() - datetime.timedelta(days=1))
+    web.responses[("POST", TOKEN_URL)] = json_answer(
+        {"error": "bad\nthing" + "x" * 100}
+    )
+
+    check_source_auth(source)
+
+    prefix = f"GitHub would not renew the sign-in for source {source.pk}: "
+    (logged,) = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith(prefix)
+    ]
+    assert "\n" not in logged
+    assert len(logged) - len(prefix) <= 64
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        json_answer({"error": "bad_refresh_token"}),
+        json_answer({"message": "oops"}, status=503),
+    ],
+    ids=["refused", "inconclusive"],
+)
+def test_a_renewal_that_did_not_work_logs_which_source(
+    acme, web, github_app, caplog, answer
+):
+    caplog.set_level(logging.DEBUG)
+    source = expiring_source(acme.community, now() - datetime.timedelta(days=1))
+    web.responses[("POST", TOKEN_URL)] = answer
+
+    check_source_auth(source)
+
+    assert any(
+        record.levelno == logging.WARNING
+        and f"source {source.pk}" in record.getMessage()
+        for record in caplog.records
+    )
+    for secret in SECRETS:
+        assert secret not in caplog.text
+
+
+def test_a_new_channel_whose_renewal_cannot_finish_is_left_as_new(
+    acme, web, github_app
+):
+    source = expiring_source(acme.community, None)
+    channel = Channel.objects.create(
+        source=source, name="one", origin_id="https://github.com/acme/one"
+    )
+    web.responses[("GET", ISSUES_URL)] = REFUSED
+    web.responses[("POST", TOKEN_URL)] = json_answer({"message": "oops"}, status=503)
+
+    with pytest.raises(AuthCheckInconclusive):
+        GithubImporter(source).run()
+
+    channel.refresh_from_db()
+    assert channel.first_import is None
+    assert channel.last_import is None
+    assert channel.oldest_import is None
+    assert not Notification.objects.filter(verb="has been imported into").exists()
