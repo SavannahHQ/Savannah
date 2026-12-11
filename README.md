@@ -93,6 +93,14 @@ When a source's sign-in starts failing, during an import or a check, Savannah em
 
 `--community` or `--source` limits it to one community or source, `--dry-run` lists the sources it would check, and `--pause` sets the seconds between sources (default 1). It exits with an error only when a source could not be checked at all, not when a sign-in is failing.
 
+#### GitHub sign-ins that expire
+
+A GitHub OAuth app can have token expiration turned on, and GitHub now turns it on for new apps. You can leave it on. A GitHub sign-in then lasts eight hours, and GitHub also gives Savannah a refresh token, which Savannah uses to renew the sign-in by itself. It does so before an import or a check when the sign-in has expired or is about to, and once when GitHub refuses it part way through an import. A refresh token works only once, so every GitHub source connected with the same sign-in is renewed with it.
+
+The refresh token expires too, after about six months without use. Running `check_source_auth` every day, or importing regularly, keeps it in use. If it does lapse, or GitHub refuses it, the source's sign-in is marked as failing and the managers are told, as for any other sign-in, and you reconnect the source from the `Sign-ins` page. If GitHub cannot be reached while Savannah renews a sign-in, its status stays as it was and the next import or check tries again.
+
+With token expiration off, GitHub sends no refresh token and a sign-in lasts until it is revoked, as before.
+
 ### Tagging data
 
 You can create `Tags` for your members and conversations from the Django admin interface. If you specify keywords for your tag, all imported conversations will be checked for those keywords and, if found, that `Tag` will be automatically applied to them.
