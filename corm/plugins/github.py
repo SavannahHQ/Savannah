@@ -38,6 +38,7 @@ REFRESH_MARGIN = datetime.timedelta(minutes=5)
 # or expired. Any other error, such as incorrect_client_credentials, is about
 # Savannah's own settings or GitHub's service, and says nothing about the sign-in.
 REFUSED_REFRESH_ERRORS = {'bad_refresh_token'}
+ERROR_CODE_CHARACTERS = re.compile(r'[^A-Za-z0-9_.-]')
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ def token_expiry(token):
     try:
         seconds = int(token.get('expires_in'))
     except (TypeError, ValueError):
-        return None
+        return
     return datetime.datetime.utcnow() + datetime.timedelta(seconds=seconds)
 
 
@@ -62,7 +63,7 @@ def token_fields(token):
 
 def needs_refresh(signed_in):
     """Whether a source's or stored sign-in's token has expired or is about to."""
-    return bool(signed_in.auth_refresh) and signed_in.auth_expires is not None and signed_in.auth_expires <= datetime.datetime.utcnow() + REFRESH_MARGIN
+    return bool(signed_in.auth_refresh and signed_in.auth_expires) and signed_in.auth_expires <= datetime.datetime.utcnow() + REFRESH_MARGIN
 
 
 def request_new_token(refresh_token):
@@ -70,7 +71,8 @@ def request_new_token(refresh_token):
 
     GitHub answers errors with HTTP 200 and an error field. Raises
     AuthenticationFailed when GitHub refuses the refresh token, and
-    AuthCheckInconclusive when the answer says nothing either way.
+    AuthCheckInconclusive when the answer says nothing either way. Why is logged
+    with GitHub's error code or the HTTP status, never its description or a token.
     """
     try:
         resp = requests.post(
@@ -85,19 +87,28 @@ def request_new_token(refresh_token):
             timeout=auth_check_timeout(),
             allow_redirects=False,
         )
-    except requests.RequestException:
-        raise AuthCheckInconclusive("Could not reach the service")
+    except requests.RequestException as e:
+        logger.warning("GitHub could not be reached to renew a sign-in: %s", type(e).__name__)
+        raise AuthCheckInconclusive("Could not reach the service") from None
     if resp.status_code != 200:
+        logger.warning("GitHub would not renew a sign-in: HTTP %s", resp.status_code)
         raise AuthCheckInconclusive(f"The service could not renew the sign-in just now (HTTP {resp.status_code})")
     try:
         token = resp.json()
     except ValueError:
         token = None
     if not isinstance(token, dict):
+        logger.warning("GitHub would not renew a sign-in: the answer was not JSON")
         raise AuthCheckInconclusive("The service could not renew the sign-in just now")
-    if token.get('error') in REFUSED_REFRESH_ERRORS:
-        raise AuthenticationFailed("The service would not renew the sign-in")
-    if token.get('error') or not token.get('access_token'):
+    error = token.get('error')
+    if error:
+        # Kept to one short line of plain characters.
+        logger.warning("GitHub would not renew a sign-in: %s", ERROR_CODE_CHARACTERS.sub('?', str(error))[:64])
+        if error in REFUSED_REFRESH_ERRORS:
+            raise AuthenticationFailed("The service would not renew the sign-in")
+        raise AuthCheckInconclusive("The service could not renew the sign-in just now")
+    if not token.get('access_token'):
+        logger.warning("GitHub would not renew a sign-in: the answer had no access token")
         raise AuthCheckInconclusive("The service could not renew the sign-in just now")
     return token
 
@@ -106,7 +117,7 @@ def refresh_auth(source, refused=False):
     """Give the source a new access token, using its refresh token.
 
     Call it when the token has expired, or with refused=True when GitHub has just
-    refused it. The source is updated in place and returned.
+    refused it. The source is updated in place.
 
     GitHub's refresh tokens work once, and every source and stored sign-in made from
     the same sign-in shares one, so they are all renewed together. They are locked
@@ -140,7 +151,6 @@ def refresh_auth(source, refused=False):
             logger.info("Renewed the GitHub sign-in for source %s", source.pk)
     for name, value in fields.items():
         setattr(source, name, value)
-    return source
 
 class GithubOrgForm(forms.ModelForm):
     class Meta:
@@ -166,7 +176,7 @@ class SourceAdd(SavannahView):
 
     def as_view(request):
         try:
-            cred = UserAuthCredentials.objects.get(user=request.user, connector="corm.plugins.github")
+            cred = UserAuthCredentials.objects.get(user=request.user, connector=CONNECTOR)
         except UserAuthCredentials.DoesNotExist:
             return authenticate(request)
         if needs_refresh(cred):
@@ -184,7 +194,7 @@ class SourceAdd(SavannahView):
                 cred.save()
 
         view = SourceAdd(request, community_id=request.session['community'])
-        new_source = Source(community=view.community, connector="corm.plugins.github", server="https://github.com", auth_id=cred.auth_id, auth_secret=cred.auth_secret, auth_refresh=cred.auth_refresh, auth_expires=cred.auth_expires, icon_name="fab fa-github")
+        new_source = Source(community=view.community, connector=CONNECTOR, server="https://github.com", auth_id=cred.auth_id, auth_secret=cred.auth_secret, auth_refresh=cred.auth_refresh, auth_expires=cred.auth_expires, icon_name="fab fa-github")
 
         if request.method == "POST":
             form = GithubOrgForm(data=request.POST, instance=new_source)
@@ -243,7 +253,7 @@ def authenticate(request):
 
     # State is used to prevent CSRF, keep this for later.
     request.session['oauth_state'] = state
-    bind_reconnect(request, "corm.plugins.github")
+    bind_reconnect(request, CONNECTOR)
     return redirect(authorization_url)
 
 
@@ -258,8 +268,8 @@ def callback(request):
         token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), client_secret=client_secret)
         # An app with token expiration on also sends a refresh token and expires_in.
         fields = token_fields(token)
-        cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.github", server="https://github.com", defaults=fields)
-        reconnecting = pending_reconnect(request, "corm.plugins.github")
+        cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector=CONNECTOR, server="https://github.com", defaults=fields)
+        reconnecting = pending_reconnect(request, CONNECTOR)
         if reconnecting is not None:
             return finish_reconnect(request, reconnecting, token['access_token'], auth_refresh=fields['auth_refresh'], auth_expires=fields['auth_expires'])
 
@@ -394,7 +404,15 @@ class GithubImporter(PluginImporter):
             raise
         self.API_HEADERS['Authorization'] = f'token {self.source.auth_secret}'
 
+    def update_source(self):
+        # Before any channel, so a renewal that cannot finish just now stops the run
+        # once, without counting as a failed import.
+        if needs_refresh(self.source):
+            self.renew_sign_in()
+
     def api_call(self, path):
+        # For a token that expires part way through, and for update_member_info,
+        # which does not call update_source.
         if needs_refresh(self.source):
             self.renew_sign_in()
         earlier_failure = self._auth_failure

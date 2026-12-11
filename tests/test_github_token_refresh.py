@@ -23,6 +23,7 @@ from corm.models import (
 )
 from corm.plugins import (
     CHECK_INCONCLUSIVE,
+    AuthCheckInconclusive,
     AuthenticationFailed,
     check_source_auth,
     github,
@@ -451,17 +452,163 @@ def test_an_import_whose_renewal_is_refused_marks_the_source_failing(
 def test_an_import_whose_renewal_fails_on_githubs_side_does_not_fail_the_sign_in(
     acme, web, github_app
 ):
-    source = expiring_source(acme.community, now() - datetime.timedelta(hours=1), "one")
-    Source.objects.filter(pk=source.pk).update(auth_status=Source.AUTH_OK)
+    source = expiring_source(
+        acme.community, now() - datetime.timedelta(hours=1), "one", "two"
+    )
+    Source.objects.filter(pk=source.pk).update(
+        auth_status=Source.AUTH_OK, import_failed_attempts=1
+    )
+    source.refresh_from_db()
     web.responses[("POST", TOKEN_URL)] = json_answer({"message": "oops"}, status=502)
 
-    GithubImporter(source).run()
+    with pytest.raises(AuthCheckInconclusive):
+        GithubImporter(source).run()
 
+    assert len(token_requests(web)) == 1
     source.refresh_from_db()
     assert source.auth_status == Source.AUTH_OK
     assert source.auth_secret == OLD_TOKEN
-    assert source.channel_set.get().import_failed_attempts == 1
-    assert OLD_REFRESH not in source.channel_set.get().import_failed_message
+    assert source.import_failed_attempts == 1
+    for channel in source.channel_set.all():
+        assert channel.import_failed_attempts == 0
+        assert channel.import_failed_message is None
+        assert channel.last_import == YESTERDAY
+
+
+def test_an_import_whose_renewal_after_a_refusal_fails_on_githubs_side_stops_quietly(
+    acme, web, github_app
+):
+    source = expiring_source(acme.community, None, "one", "two")
+    Source.objects.filter(pk=source.pk).update(auth_status=Source.AUTH_OK)
+    source.refresh_from_db()
+    web.responses[("GET", ISSUES_URL)] = REFUSED
+    web.responses[("POST", TOKEN_URL)] = json_answer({"message": "oops"}, status=503)
+
+    with pytest.raises(AuthCheckInconclusive):
+        GithubImporter(source).run()
+
+    assert [method for method, _, _ in sent(web)] == ["GET", "POST"]
+    source.refresh_from_db()
+    assert source.auth_status == Source.AUTH_OK
+    assert source.import_failed_attempts == 0
+    for channel in source.channel_set.all():
+        assert channel.import_failed_attempts == 0
+        assert channel.last_import == YESTERDAY
+        assert channel.first_import == YESTERDAY
+
+
+def test_the_import_command_tries_again_after_a_renewal_that_could_not_finish(
+    acme, web, github_app
+):
+    Community.objects.filter(pk=acme.community.pk).update(status=Community.ACTIVE)
+    source = expiring_source(acme.community, now() - datetime.timedelta(hours=1))
+    Channel.objects.create(
+        source=source, name="one", origin_id="https://github.com/acme/one"
+    )
+    web.responses[("POST", TOKEN_URL)] = json_answer({"message": "oops"}, status=502)
+
+    call_command("import", "github", new_only=True)
+
+    source.refresh_from_db()
+    assert source.first_import is None
+    assert source.import_failed_attempts == 0
+    assert source.channel_set.get().import_failed_attempts == 0
+
+    web.responses[("POST", TOKEN_URL)] = renewed()
+    web.responses[("GET", ISSUES_URL)] = NO_ISSUES
+    call_command("import", "github", new_only=True)
+
+    source.refresh_from_db()
+    assert source.first_import is not None
+    assert source.auth_secret == NEW_TOKEN
+
+
+@pytest.mark.parametrize(
+    ("answer", "logged"),
+    [
+        (
+            json_answer(
+                {
+                    "error": "bad_refresh_token",
+                    "error_description": "The refresh token passed is incorrect or expired.",
+                }
+            ),
+            "bad_refresh_token",
+        ),
+        (
+            json_answer({"error": "incorrect_client_credentials"}),
+            "incorrect_client_credentials",
+        ),
+        (json_answer({"message": "oops"}, status=502), "502"),
+    ],
+    ids=["bad_refresh_token", "incorrect_client_credentials", "502"],
+)
+def test_why_a_renewal_did_not_work_is_logged_without_tokens(
+    acme, web, github_app, caplog, answer, logged
+):
+    caplog.set_level(logging.DEBUG)
+    source = expiring_source(acme.community, now() - datetime.timedelta(days=1))
+    web.responses[("POST", TOKEN_URL)] = answer
+
+    check_source_auth(source)
+
+    (warning,) = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING and record.name == github.__name__
+    ]
+    assert logged in warning.getMessage()
+    assert "incorrect or expired" not in caplog.text
+    for secret in SECRETS:
+        assert secret not in caplog.text
+
+
+def test_a_renewal_that_cannot_reach_github_is_logged_without_tokens(
+    acme, github_app, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    source = expiring_source(acme.community, now() - datetime.timedelta(days=1))
+
+    def too_slow(*args, **kwargs):
+        raise requests.Timeout(f"timed out sending {OLD_REFRESH}")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", too_slow)
+
+    check_source_auth(source)
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING and record.name == github.__name__
+    ]
+    assert warnings == ["GitHub could not be reached to renew a sign-in: Timeout"]
+    for secret in SECRETS:
+        assert secret not in caplog.text
+
+
+def test_importing_new_sources_renews_a_sign_in_they_share_once(acme, web, github_app):
+    Community.objects.filter(pk=acme.community.pk).update(status=Community.ACTIVE)
+    expired = now() - datetime.timedelta(minutes=1)
+    first = expiring_source(acme.community, expired)
+    second = expiring_source(acme.community, expired)
+    Source.objects.filter(pk=second.pk).update(auth_id="acme-labs")
+    for source, owner in ((first, "acme"), (second, "acme-labs")):
+        Channel.objects.create(
+            source=source, name="one", origin_id=f"https://github.com/{owner}/one"
+        )
+        web.responses[("GET", f"https://api.github.com/repos/{owner}/one/issues")] = (
+            NO_ISSUES
+        )
+    web.responses[("POST", TOKEN_URL)] = renewed()
+
+    call_command("import", "github", new_only=True)
+
+    assert len(token_requests(web)) == 1
+    for source in (first, second):
+        source.refresh_from_db()
+        assert source.auth_secret == NEW_TOKEN
+        assert source.auth_refresh == NEW_REFRESH
+        assert source.first_import is not None
 
 
 # Checking the sign-in
@@ -764,32 +911,3 @@ def test_updating_member_details_skips_a_source_whose_renewal_cannot_finish(
     source.refresh_from_db()
     assert source.auth_status == Source.AUTH_OK
     assert source.auth_refresh == OLD_REFRESH
-
-
-
-def test_importing_new_sources_renews_a_sign_in_they_share_once(acme, web, github_app):
-    Community.objects.filter(pk=acme.community.pk).update(status=Community.ACTIVE)
-    expired = now() - datetime.timedelta(minutes=1)
-    first = expiring_source(acme.community, expired)
-    second = expiring_source(acme.community, expired)
-    Source.objects.filter(pk=second.pk).update(auth_id="acme-labs")
-    for source, owner in ((first, "acme"), (second, "acme-labs")):
-        Channel.objects.create(
-            source=source, name="one", origin_id=f"https://github.com/{owner}/one"
-        )
-        web.responses[("GET", f"https://api.github.com/repos/{owner}/one/issues")] = (
-            NO_ISSUES
-        )
-    web.responses[("POST", TOKEN_URL)] = renewed()
-
-    call_command("import", "github", new_only=True)
-
-    assert len(token_requests(web)) == 1
-    for source in (first, second):
-        source.refresh_from_db()
-        assert source.auth_secret == NEW_TOKEN
-        assert source.auth_refresh == NEW_REFRESH
-        assert source.first_import is not None
-
-
-# Checking the sign-in

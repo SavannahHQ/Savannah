@@ -886,6 +886,13 @@ class PluginImporter:
                     channel.first_import, channel.last_import, channel.oldest_import = imported_dates
                     channel.save(update_fields=['first_import', 'last_import', 'oldest_import'])
                     self._stop_for_auth_failure(auth_failure)
+                if isinstance(e, AuthCheckInconclusive):
+                    # The sign-in could not be renewed just now. Nothing was imported
+                    # from this channel and the rest would stop the same way, so put
+                    # its dates back and stop, for the next run to try again.
+                    channel.first_import, channel.last_import, channel.oldest_import = imported_dates
+                    channel.save(update_fields=['first_import', 'last_import', 'oldest_import'])
+                    raise
                 if first_import:
                     channel.first_import = None
                     channel.oldest_import = None
