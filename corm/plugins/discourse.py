@@ -7,7 +7,7 @@ from django.urls import path
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.debug import sensitive_post_parameters
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_KEY, answer_rejects_sign_in
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_KEY, answer_rejects_sign_in, find_existing_source, offer_existing_source
 from corm.models import Community, Source, Contribution, ContributionType
 from frontendv2.views import SavannahView
 
@@ -65,6 +65,9 @@ class SourceAdd(SavannahView):
         if request.method == "POST":
             form = DiscourseForm(data=request.POST, instance=new_source)
             if form.is_valid():
+                existing = find_existing_source(form.instance)
+                if existing is not None:
+                    return offer_existing_source(request, view, existing)
                 # TODO: attempt API call to validate
                 source = form.save()
                 messages.success(request, 'Your Discourse forums have been connected! Pick which categories you want to track from the list below.')
@@ -115,6 +118,10 @@ class DiscoursePlugin(BasePlugin):
 
     def get_auth_kind(self):
         return AUTH_KIND_KEY
+
+    def get_source_identity_fields(self):
+        # The forum, whichever of its users connected it.
+        return ('server',)
 
     def rejects_sign_in(self, resp):
         return discourse_rejects_sign_in(resp)

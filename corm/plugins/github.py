@@ -8,7 +8,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source
 from corm.models import *
 from frontendv2.views import SavannahView
 
@@ -75,6 +75,9 @@ class SourceAdd(SavannahView):
                         github_url = github_url[8:]
                     url_parts = github_url.split('/')
                     source.auth_id = url_parts[1]
+                existing = find_existing_source(source)
+                if existing is not None:
+                    return offer_existing_source(request, view, existing)
                 source.name = source.auth_id
                 source.save()
                 return redirect('channels', community_id=view.community.id, source_id=source.id)
@@ -131,7 +134,10 @@ def callback(request):
 
     try:
         token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), client_secret=client_secret)
-        cred, created = UserAuthCredentials.objects.get_or_create(user=request.user, connector="corm.plugins.github", server="https://github.com", defaults={"auth_secret": token['access_token']})
+        cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.github", server="https://github.com", defaults={"auth_secret": token['access_token']})
+        reconnecting = pending_reconnect(request, "corm.plugins.github")
+        if reconnecting is not None:
+            return finish_reconnect(request, reconnecting, token['access_token'])
 
         return redirect('github_add')
 

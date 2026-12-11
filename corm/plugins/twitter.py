@@ -12,7 +12,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source
 from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed
 from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 from corm.models import *
@@ -62,6 +62,12 @@ def callback(request):
         # print(me)
 
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, auth_id=me['username'], connector="corm.plugins.twitter", server="https://twitter.com", defaults={"auth_secret": token['access_token'], 'auth_refresh': token['refresh_token']})
+        reconnecting = pending_reconnect(request, "corm.plugins.twitter")
+        if reconnecting is not None:
+            return finish_reconnect(request, reconnecting, token['access_token'], account=me['username'])
+        existing = find_existing_source(Source(community=community, connector="corm.plugins.twitter", server="https://api.twitter.com", auth_id=me['username']))
+        if existing is not None:
+            return update_existing_source(request, existing, token['access_token'])
         source, created = Source.objects.update_or_create(community=community, auth_id=me['username'], connector="corm.plugins.twitter", server="https://api.twitter.com", defaults={'name':me['name'], 'icon_name': 'fab fa-twitter', 'auth_secret': token['access_token']})
         if created:
             messages.success(request, 'Your Twitter account has been connected!')

@@ -62,6 +62,17 @@
                     {% if source.can_check_auth %}
                     <button class="btn btn-primary btn-sm" type="submit" name="check_source" value="{{source.id}}" title="Check the sign-in now"><i class="fas fa-sync-alt"></i> Check now</button>
                     {% endif %}
+                    {% if source.auth_kind_value == "oauth" %}
+                    <button class="btn {% if source.auth_status == "failing" %}btn-warning{% else %}btn-outline-secondary{% endif %} btn-sm" type="submit" name="reconnect_source" value="{{source.id}}" title="Sign in to the service again for this source"><i class="fas fa-plug"></i> Reconnect</button>
+                    {% elif source.auth_kind_value == "key" %}
+                    <div class="input-group input-group-sm mt-1">
+                      <label class="sr-only" for="key-{{source.id}}">New API key for {{ source.name }}</label>
+                      <input class="form-control" id="key-{{source.id}}" type="password" name="auth_secret" form="key-form-{{source.id}}" autocomplete="off" placeholder="New API key" required>
+                      <div class="input-group-append">
+                        <button class="btn btn-outline-secondary" type="submit" form="key-form-{{source.id}}"><i class="fas fa-key"></i> Update key</button>
+                      </div>
+                    </div>
+                    {% endif %}
                   </td>
                 </tr>
                 {% empty %}
@@ -70,6 +81,9 @@
                 </tbody>
                 </table>
                 </form>
+                {% for source in view.all_sources %}{% if source.auth_kind_value == "key" %}
+                <form id="key-form-{{source.id}}" action="{% url 'source_key' view.community.id source.id %}" method="POST">{% csrf_token %}</form>
+                {% endif %}{% endfor %}
                 </div>
                 </div>
               </div>

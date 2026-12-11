@@ -3,7 +3,7 @@ import re
 from time import sleep
 
 from corm.models import *
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source
 from frontendv2.views import SavannahView
 
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -86,6 +86,9 @@ class SourceAdd(SavannahView):
                     source.auth_id = url_parts.netloc
                     source.server = 'https://'+ url_parts.netloc
                 source.name = source.auth_id
+                existing = find_existing_source(source)
+                if existing is not None:
+                    return offer_existing_source(request, view, existing)
                 site_names = {}
                 resp = requests.get(API_BASE_PATH + SELF_SITES_URL % {'access_key': settings.STACKEXCHANGE_CLIENT_KEY, 'access_token': cred.auth_secret})
                 if resp.status_code == 200:
@@ -124,7 +127,7 @@ class SourceAdd(SavannahView):
 
 def authenticate(request):
     community = get_object_or_404(Community, id=request.session['community'])
-    if not community.management.can_add_source():
+    if not community.management.can_add_source() and pending_reconnect(request, "corm.plugins.stackexchange") is None:
         messages.warning(request, "You have reach your maximum number of Sources. Upgrade your plan to add more.")
         return redirect('sources', community_id=community.id)
     client_id = settings.STACKEXCHANGE_CLIENT_ID
@@ -154,7 +157,10 @@ def callback(request):
         token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), include_client_id=client_id, client_secret=client_secret)
         print(token)
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.stackexchange", server=request.session['oauth_stackexchange_instance'], defaults={"auth_id":  None, "auth_secret": token['access_token']})
-        
+        reconnecting = pending_reconnect(request, "corm.plugins.stackexchange")
+        if reconnecting is not None:
+            return finish_reconnect(request, reconnecting, token['access_token'])
+
         return redirect('stackexchange_add')
     except Exception as e:
         messages.add_message(request, messages.ERROR, 'Unable to connect to your Stackexchange account: %s' % e)
@@ -196,8 +202,15 @@ class StackExchangePlugin(BasePlugin):
     def get_source_importer(self, source):
         return StackExchangeImporter(source)
 
+    def get_auth_url(self):
+        return reverse('stackexchange_auth')
+
     def get_auth_kind(self):
         return AUTH_KIND_OAUTH
+
+    def get_source_identity_fields(self):
+        # The site; the server is filled in later from the site's own address.
+        return ('auth_id',)
 
     def rejects_sign_in(self, resp):
         return stackexchange_rejects_sign_in(resp)

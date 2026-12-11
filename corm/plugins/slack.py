@@ -1,4 +1,4 @@
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source
 from corm.plugins.exceptions import AuthenticationFailed
 import datetime
 import re
@@ -115,6 +115,12 @@ def callback(request):
         team, authed_user = user_token_from(token)
         user_token = authed_user['access_token']
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.slack", server=request.session['oauth_slack_instance'], defaults={"auth_id": authed_user['id'], "auth_secret": user_token})
+        reconnecting = pending_reconnect(request, "corm.plugins.slack")
+        if reconnecting is not None:
+            return finish_reconnect(request, reconnecting, user_token, account=team['id'])
+        existing = find_existing_source(Source(community=community, connector="corm.plugins.slack", auth_id=team['id']))
+        if existing is not None:
+            return update_existing_source(request, existing, user_token)
         source, created = Source.objects.update_or_create(community=community, auth_id=team['id'], connector="corm.plugins.slack", defaults={'name':team['name'], 'icon_name': 'fab fa-slack', 'auth_secret': user_token, 'server':request.session['oauth_slack_instance']})
         if created:
             messages.success(request, 'Your Slack workspace has been connected! Pick which channels you want to track from the list below.')
@@ -262,6 +268,10 @@ class SlackPlugin(BasePlugin):
 
     def get_auth_kind(self):
         return AUTH_KIND_OAUTH
+
+    def get_source_identity_fields(self):
+        # The workspace; the server changes to the workspace's own address on import.
+        return ('auth_id',)
 
     def rejects_sign_in(self, resp):
         return slack_rejects_sign_in(resp)

@@ -8,7 +8,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, answer_rejects_sign_in, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source
 from corm.models import *
 from frontendv2.views import SavannahView
 
@@ -99,6 +99,9 @@ class SourceAdd(SavannahView):
             form = FacebookOrgForm(data=request.POST, instance=new_source)
             if form.is_valid():
                 source = form.save(commit=False)
+                existing = find_existing_source(source)
+                if existing is not None:
+                    return offer_existing_source(request, view, existing)
                 source.name = group_names[source.auth_id]
                 source.save()
                 Channel.objects.get_or_create(source=source, origin_id=source.auth_id, name=source.name)
@@ -142,7 +145,10 @@ def callback(request):
 
     try:
         token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), client_secret=client_secret)
-        cred, created = UserAuthCredentials.objects.get_or_create(user=request.user, connector="corm.plugins.facebook", server="https://facebook.com", defaults={"auth_secret": token['access_token']})
+        cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.facebook", server="https://facebook.com", defaults={"auth_secret": token['access_token']})
+        reconnecting = pending_reconnect(request, "corm.plugins.facebook")
+        if reconnecting is not None:
+            return finish_reconnect(request, reconnecting, token['access_token'])
 
         return redirect('facebook_add')
 

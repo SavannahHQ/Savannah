@@ -11,7 +11,13 @@
           {% with failing=view.failing_auth_count %}
           {% if failing %}
           <div class="alerts">
-              <div class="m-3 alert alert-warning"><i class="fas fa-exclamation-triangle"></i> {% if failing == 1 %}One source{% else %}{{ failing }} sources{% endif %} can no longer sign in, so {% if failing == 1 %}its{% else %}their{% endif %} imports have stopped. See <a href="{% url 'source_auth' view.community.id %}">source sign-ins</a>.</div>
+              <div class="m-3 alert alert-warning"><i class="fas fa-exclamation-triangle"></i> {% if failing == 1 %}One source{% else %}{{ failing }} sources{% endif %} can no longer sign in, so {% if failing == 1 %}its{% else %}their{% endif %} imports have stopped. See <a href="{% url 'source_auth' view.community.id %}">source sign-ins</a>.
+                <form class="d-inline" action="{% url 'source_auth' view.community.id %}" method="POST">{% csrf_token %}
+                {% for source in view.failing_sources %}{% if source.auth_kind == "oauth" %}
+                <button class="btn btn-warning btn-sm ml-1" type="submit" name="reconnect_source" value="{{source.id}}"><i class="fas fa-plug"></i> Reconnect {{ source.name }}</button>
+                {% endif %}{% endfor %}
+                </form>
+              </div>
           </div>
           {% endif %}
           {% endwith %}
@@ -90,6 +96,10 @@
                   <td>{{source.member_count}}</td>
                   <td>{{source.last_import|default:"-"}}</td>
                   <td class="text-center text-nowrap">
+                    {% if source.auth_status == "failing" and source.auth_kind == "oauth" %}
+                    <button class="btn btn-warning btn-sm" type="submit" name="reconnect_source" value="{{source.id}}" formaction="{% url 'source_auth' view.community.id %}" title="Reconnect"><i class="fas fa-plug"> </i></button>
+                    &nbsp;
+                    {% endif %}
                     {% if source.enabled %}
                     <button class="btn btn-secondary btn-sm" type="submit" name="disable_source" value="{{source.id}}" title="Disable"><i class="fas fa-ban"> </i></button>
                     {% else %}

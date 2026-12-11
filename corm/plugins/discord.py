@@ -1,4 +1,4 @@
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source, update_existing_source
 import datetime
 import re
 import pytz
@@ -80,6 +80,9 @@ class SourceAdd(SavannahView):
             form = DiscordOrgForm(data=request.POST, instance=new_source)
             if form.is_valid():
                 source = form.save(commit=False)
+                existing = find_existing_source(source)
+                if existing is not None:
+                    return offer_existing_source(request, view, existing)
                 source.name = org_map[source.auth_id]
                 source.save()
                 messages.success(request, 'Your Discord server has been connected! Pick which channels you want to track from the list below.')
@@ -105,7 +108,7 @@ def switch(request):
 
 def authenticate(request):
     community = get_object_or_404(Community, id=request.session['community'])
-    if not community.management.can_add_source():
+    if not community.management.can_add_source() and pending_reconnect(request, "corm.plugins.discord") is None:
         messages.warning(request, "You have reach your maximum number of Sources. Upgrade your plan to add more.")
         return redirect('sources', community_id=community.id)
 
@@ -135,6 +138,13 @@ def callback(request):
     try:
         token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), client_secret=client_secret)
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.discord", server=request.session['oauth_discord_instance'], defaults={"auth_secret": token['access_token']})
+        # Discord sources read with Savannah's bot, added to the server by this sign-in.
+        reconnecting = pending_reconnect(request, "corm.plugins.discord")
+        if reconnecting is not None:
+            return finish_reconnect(request, reconnecting, settings.DISCORD_BOT_SECRET, account=token['guild']['id'])
+        existing = find_existing_source(Source(community=community, connector="corm.plugins.discord", server=request.session['oauth_discord_instance'], auth_id=token['guild']['id']))
+        if existing is not None:
+            return update_existing_source(request, existing, settings.DISCORD_BOT_SECRET)
         source, created = Source.objects.update_or_create(community=community, connector="corm.plugins.discord", icon_name="fab fa-discord", server=request.session['oauth_discord_instance'], auth_id=token['guild']['id'], defaults={'name':token['guild'].get('name', token['guild']['id']), "auth_secret": settings.DISCORD_BOT_SECRET})
         messages.success(request, 'Your Discord server has been connected! Pick which channels you want to track from the list below.')
         return redirect('channels', community_id=community.id, source_id=source.id)

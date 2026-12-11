@@ -8,7 +8,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source
 from corm.models import *
 from frontendv2.views import SavannahView
 
@@ -72,6 +72,9 @@ class SourceAdd(SavannahView):
                     source.server = "https://%s" % url_parts[0]
                     source.auth_id = url_parts[1]
                     source.name = source.auth_id
+                existing = find_existing_source(source)
+                if existing is not None:
+                    return offer_existing_source(request, view, existing)
                 resp = requests.get(source.server + GITLAB_GROUP_URL % {'group_id': source.auth_id})
                 if resp.status_code == 200:
                     group = resp.json()
@@ -101,7 +104,7 @@ class SourceAdd(SavannahView):
 
 def authenticate(request):
     community = get_object_or_404(Community, id=request.session['community'])
-    if not community.management.can_add_source():
+    if not community.management.can_add_source() and pending_reconnect(request, "corm.plugins.gitlab") is None:
         messages.warning(request, "You have reach your maximum number of Sources. Upgrade your plan to add more.")
         return redirect('sources', community_id=community.id)
     client_id = settings.GITLAB_CLIENT_ID
@@ -127,7 +130,10 @@ def callback(request):
 
     try:
         token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), client_secret=client_secret)
-        cred, created = UserAuthCredentials.objects.get_or_create(user=request.user, connector="corm.plugins.gitlab", server="https://gitlab.com", defaults={"auth_secret": token['access_token']})
+        cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.gitlab", server="https://gitlab.com", defaults={"auth_secret": token['access_token']})
+        reconnecting = pending_reconnect(request, "corm.plugins.gitlab")
+        if reconnecting is not None:
+            return finish_reconnect(request, reconnecting, token['access_token'])
 
         return redirect('gitlab_add')
 

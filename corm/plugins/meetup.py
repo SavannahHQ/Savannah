@@ -9,7 +9,7 @@ from django.urls import path
 from django.contrib import messages
 from django import forms
 
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, pending_reconnect, finish_reconnect, find_existing_source, offer_existing_source
 from corm.models import *
 from frontendv2.views import SavannahView
 
@@ -109,6 +109,9 @@ class SourceAdd(SavannahView):
             form = MeetupOrgForm(data=request.POST, instance=new_source)
             if form.is_valid():
                 source = form.save(commit=False)
+                existing = find_existing_source(source)
+                if existing is not None:
+                    return offer_existing_source(request, view, existing)
                 source.name = group_names[source.auth_id]
                 source.save()
                 return redirect('channels', community_id=view.community.id, source_id=source.id)
@@ -158,6 +161,9 @@ def callback(request):
     try:
         token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), client_secret=client_secret, include_client_id=True)
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.meetup", server="https://meetup.com", defaults={"auth_secret": token['access_token']})
+        reconnecting = pending_reconnect(request, "corm.plugins.meetup")
+        if reconnecting is not None:
+            return finish_reconnect(request, reconnecting, token['access_token'])
 
         return redirect('meetup_add')
 

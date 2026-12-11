@@ -128,6 +128,11 @@ def test_slack_callback_updates_a_source_connected_with_the_classic_flow(
         auth_secret="xoxp-classic-token",  # nosec B106
         server="https://example.slack.com",
     )
+    # The updated sign-in is checked straight away.
+    web.responses[("GET", "https://slack.com/api/auth.test")] = (
+        "application/json",
+        b'{"ok": true}',
+    )
     _, approval_query = start_slack_connection(owner_client, acme, settings)
 
     owner_client.get(

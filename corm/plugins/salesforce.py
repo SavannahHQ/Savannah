@@ -1,4 +1,4 @@
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source
 from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed as SignInFailed
 from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 import datetime
@@ -346,6 +346,12 @@ def callback(request):
         #     return redirect(reverse('sources', kwargs={'community_id':community.id}))
 
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, auth_id=token.get('id'), connector="corm.plugins.salesforce", server=token.get('instance_url'), defaults={"auth_secret": token['access_token'], "auth_refresh": token.get('refresh_token', None)})
+        reconnecting = pending_reconnect(request, "corm.plugins.salesforce")
+        if reconnecting is not None:
+            return finish_reconnect(request, reconnecting, token['access_token'], account=token.get('id'), server=token.get('instance_url'))
+        existing = find_existing_source(Source(community=community, connector="corm.plugins.salesforce", auth_id=token.get('id')))
+        if existing is not None:
+            return update_existing_source(request, existing, token['access_token'])
         source, created = Source.objects.update_or_create(community=community, auth_id=token.get('id'), connector="corm.plugins.salesforce", server=token.get('instance_url'), defaults={'name':'Salesforce', 'icon_name': 'fab fa-salesforce', 'auth_secret': token['access_token']})
         if created:
             source.api_key = new_api_key
@@ -421,6 +427,10 @@ class SalesforcePlugin(BasePlugin):
 
     def get_auth_kind(self):
         return AUTH_KIND_OAUTH
+
+    def get_source_identity_fields(self):
+        # The org's id; its instance address can change.
+        return ('auth_id',)
 
     def check_auth(self, source):
         try:

@@ -8,12 +8,14 @@ from django.db.models.fields.related import RelatedField
 from django.contrib import messages
 from django.http import JsonResponse, Http404
 from django.utils.html import format_html
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.http import require_http_methods, require_POST
 from django import forms
 
 from corm.models import *
 from corm.connectors import ConnectionManager
-from corm.plugins import AUTH_KIND_NONE, AUTH_KIND_OAUTH, AUTH_KIND_KEY, check_source_auth
+from corm.plugins import AUTH_KIND_NONE, AUTH_KIND_OAUTH, AUTH_KIND_KEY, check_source_auth, start_reconnect
+from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed
 
 from frontendv2.views import SavannahView
 
@@ -36,8 +38,13 @@ class Sources(SavannahView):
     def available_plugins(self):
         return sorted(ConnectionManager.CONNECTOR_PLUGINS.values(), key=lambda x: x.get_source_type_name().lower())
 
+    def failing_sources(self):
+        if not hasattr(self, '_failing_sources'):
+            self._failing_sources = list(Source.objects.filter(community=self.community, enabled=True, auth_status=Source.AUTH_FAILING).order_by('name'))
+        return self._failing_sources
+
     def failing_auth_count(self):
-        return Source.objects.filter(community=self.community, enabled=True, auth_status=Source.AUTH_FAILING).count()
+        return len(self.failing_sources())
 
     @login_required
     def as_view(request, community_id):
@@ -154,14 +161,28 @@ class SourceAuth(SavannahView):
         claimed = Source.objects.filter(pk=source.pk).filter(Q(auth_checked__isnull=True) | Q(auth_checked__lte=now - self.CHECK_INTERVAL)).update(auth_checked=now)
         return claimed == 1
 
-    def check_now(self, request):
+    def posted_source(self, request, field):
         try:
-            source_id = int(request.POST.get('check_source', ''))
+            source_id = int(request.POST.get(field, ''))
         except ValueError:
             raise Http404("No such source")
         if not 0 < source_id <= self.LARGEST_ID:
             raise Http404("No such source")
-        source = get_object_or_404(Source, id=source_id, community=self.community)
+        return get_object_or_404(Source, id=source_id, community=self.community)
+
+    def reconnect(self, request):
+        """Sign in to the source's service again, giving the source the new sign-in."""
+        source = self.posted_source(request, 'reconnect_source')
+        plugin = source.plugin
+        auth_url = plugin.get_auth_url() if plugin is not None and source.auth_kind == AUTH_KIND_OAUTH else ''
+        if not auth_url:
+            messages.info(request, format_html("<b>{}</b> cannot be reconnected here.", source.name))
+            return redirect('source_auth', community_id=self.community.id)
+        start_reconnect(request, source, enable=request.POST.get('enable') == 'yes')
+        return redirect(auth_url)
+
+    def check_now(self, request):
+        source = self.posted_source(request, 'check_source')
         if source.auth_kind == AUTH_KIND_NONE:
             messages.info(request, format_html("<b>{}</b> does not need to sign in.", source.name))
         elif not self.start_check(source):
@@ -182,7 +203,54 @@ class SourceAuth(SavannahView):
         view = SourceAuth(request, community_id)
         if request.method == "POST" and 'check_source' in request.POST:
             return view.check_now(request)
+        if request.method == "POST" and 'reconnect_source' in request.POST:
+            return view.reconnect(request)
         return render(request, "savannahv2/source_auth.html", view.context)
+
+
+class SourceKeyForm(forms.Form):
+    auth_secret = forms.CharField(label="New API key", max_length=256, widget=forms.PasswordInput(render_value=False))
+
+
+class SourceKey(SavannahView):
+    """Give a source that signs in with an API key a new key, once the service accepts it."""
+    def __init__(self, request, community_id, source_id):
+        super().__init__(request, community_id)
+        self.active_tab = "sources"
+        self.source = get_object_or_404(Source, id=source_id, community=self.community)
+        if self.source.auth_kind != AUTH_KIND_KEY or self.source.plugin is None:
+            raise Http404("No such source")
+
+    def try_key(self, request, key):
+        """Save the key if the service accepts it; say why not if it does not."""
+        source = self.source
+        trial = Source.objects.get(pk=source.pk)
+        trial.auth_secret = key
+        try:
+            source.plugin.check_auth(trial)
+        except AuthenticationFailed as e:
+            messages.error(request, format_html("The service refused the new key for <b>{}</b>, so it was not saved: {}", source.name, e.message))
+            return False
+        except AuthCheckInconclusive as e:
+            messages.warning(request, format_html("Savannah could not check the new key for <b>{}</b> just now, so it was not saved. Please try again. {}", source.name, e.reason))
+            return False
+        source.auth_secret = key
+        source.save(update_fields=['auth_secret'])
+        source.record_auth(Source.AUTH_OK)
+        messages.success(request, format_html("Saved the new key for <b>{}</b>. Its sign-in is working.", source.name))
+        return True
+
+    @login_required
+    @require_POST
+    @sensitive_post_parameters('auth_secret')
+    def as_view(request, community_id, source_id):
+        view = SourceKey(request, community_id, source_id)
+        form = SourceKeyForm(request.POST)
+        if form.is_valid():
+            view.try_key(request, form.cleaned_data['auth_secret'])
+        else:
+            messages.error(request, format_html("Enter the new key for <b>{}</b>.", view.source.name))
+        return redirect('source_auth', community_id=view.community.id)
 
 
 @login_required

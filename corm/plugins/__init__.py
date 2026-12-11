@@ -6,12 +6,15 @@ import requests
 import urllib
 from importlib import import_module
 from time import sleep
-from corm.models import Member, MemberWatch, Contact, Conversation, Contribution, Participant, ManagerProfile, Event, EventAttendee, Company, SourceGroup, CompanyDomains, Hyperlink
+from corm.models import Member, MemberWatch, Contact, Conversation, Contribution, Participant, ManagerProfile, Event, EventAttendee, Company, SourceGroup, CompanyDomains, Hyperlink, Source
 from corm.connectors import ConnectionManager
 from corm.email import EmailMessage
 from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed
 from django.conf import settings
-from django.shortcuts import reverse
+from django.contrib import messages
+from django.db.models import Q
+from django.shortcuts import redirect, render, reverse
+from django.utils.html import format_html
 from django.contrib.contenttypes.models import ContentType
 from notifications.signals import notify
 from notifications.models import Notification
@@ -76,6 +79,125 @@ def check_source_auth(source):
     return CHECK_INCONCLUSIVE, reason
 
 
+# Reconnecting a source: the sign-ins page records which source is being reconnected,
+# the connector's usual sign-in runs, and its callback hands the new sign-in to that
+# source instead of adding a new one.
+RECONNECT_SESSION_KEY = 'source_reconnect'
+RECONNECT_LIFETIME = datetime.timedelta(minutes=15)
+
+
+def user_manages(user, community):
+    if not user.is_authenticated:
+        return False
+    if user.is_superuser or community.owner_id == user.pk:
+        return True
+    return community.managers_id is not None and user.groups.filter(pk=community.managers_id).exists()
+
+
+def start_reconnect(request, source, enable=False):
+    """Remember that the next sign-in with this source's connector is for this source."""
+    request.session[RECONNECT_SESSION_KEY] = {
+        'source': source.pk,
+        'community': source.community_id,
+        'connector': source.connector,
+        'enable': bool(enable),
+        'expires': (datetime.datetime.utcnow() + RECONNECT_LIFETIME).timestamp(),
+    }
+
+
+def pending_reconnect(request, connector):
+    """The source a sign-in with this connector should reconnect, or None to add as usual."""
+    pending = request.session.get(RECONNECT_SESSION_KEY)
+    if not pending or pending.get('connector') != connector:
+        return None
+    source = None
+    if pending.get('expires', 0) > datetime.datetime.utcnow().timestamp() and pending.get('community') == request.session.get('community'):
+        source = Source.objects.filter(pk=pending.get('source'), community_id=pending.get('community'), connector=connector).select_related('community').first()
+    if source is None or not user_manages(request.user, source.community):
+        request.session.pop(RECONNECT_SESSION_KEY, None)
+        return None
+    return source
+
+
+def report_sign_in(request, source, done):
+    """Check a source's new sign-in and tell the manager how it went."""
+    outcome, reason = check_source_auth(source)
+    if outcome == Source.AUTH_OK:
+        messages.success(request, format_html("{} <b>{}</b>. Its sign-in is working.", done, source.name))
+    elif outcome == Source.AUTH_FAILING:
+        messages.error(request, format_html("{} <b>{}</b>, but the service still refuses the sign-in: {}", done, source.name, reason))
+    else:
+        messages.warning(request, format_html("{} <b>{}</b>. Savannah could not check the sign-in just now: {}", done, source.name, reason))
+
+
+def finish_reconnect(request, source, auth_secret, account=None, server=None):
+    """Give the source being reconnected its new sign-in, then return to the sign-ins page.
+
+    account is the workspace, server or account the new sign-in belongs to, for
+    connectors whose source is tied to one. A sign-in for a different one changes
+    nothing.
+    """
+    pending = request.session.pop(RECONNECT_SESSION_KEY, None) or {}
+    page = reverse('source_auth', kwargs={'community_id': source.community_id})
+    if account is not None and source.auth_id and str(account) != source.auth_id:
+        messages.error(request, format_html("You signed in to a different account from the one <b>{}</b> uses, so it was not changed.", source.name))
+        return redirect(page)
+    source.auth_secret = auth_secret
+    fields = ['auth_secret']
+    if server and server != source.server:
+        source.server = server
+        fields.append('server')
+    if pending.get('enable') and not source.enabled:
+        if source.community.management.can_add_source():
+            source.enabled = True
+            fields.append('enabled')
+        else:
+            messages.warning(request, format_html("<b>{}</b> was left disabled because the community has as many sources as its plan allows.", source.name))
+    source.save(update_fields=fields)
+    report_sign_in(request, source, "Reconnected")
+    return redirect(page)
+
+
+def find_existing_source(candidate):
+    """The community's source for the same account or organisation as candidate, if any.
+
+    Disabled sources count. Which fields identify the account is up to the plugin.
+    """
+    plugin = ConnectionManager.CONNECTOR_PLUGINS.get(candidate.connector)
+    fields = plugin.get_source_identity_fields() if plugin is not None else ('auth_id', 'server')
+    sources = Source.objects.filter(community_id=candidate.community_id, connector=candidate.connector)
+    if candidate.pk:
+        sources = sources.exclude(pk=candidate.pk)
+    for field in fields:
+        value = getattr(candidate, field)
+        if field == 'server' and value:
+            server = value.rstrip('/')
+            sources = sources.filter(Q(server__iexact=server) | Q(server__iexact=server + '/'))
+        elif value in (None, ''):
+            sources = sources.filter(Q(**{field + '__isnull': True}) | Q(**{field: ''}))
+        else:
+            sources = sources.filter(**{field: value})
+    return sources.order_by('pk').first()
+
+
+def offer_existing_source(request, view, existing):
+    """Instead of adding a source a second time, offer to reconnect the one there is."""
+    context = view.context
+    context.update({'existing_source': existing, 'existing_kind': existing.auth_kind})
+    return render(request, 'savannahv2/source_exists.html', context)
+
+
+def update_existing_source(request, existing, auth_secret):
+    """A sign-in for an account the community already has a source for updates that source."""
+    existing.auth_secret = auth_secret
+    existing.save(update_fields=['auth_secret'])
+    messages.info(request, format_html("<b>{}</b> was already connected, so Savannah updated its sign-in instead of adding it again.", existing.name))
+    if not existing.enabled:
+        messages.info(request, format_html("<b>{}</b> is disabled. Enable it below to start importing from it again.", existing.name))
+    report_sign_in(request, existing, "Updated")
+    return redirect('sources', community_id=existing.community_id)
+
+
 class MemberWatchEmail(EmailMessage):
     def __init__(self, watch, convo=None):
         super(MemberWatchEmail, self).__init__(watch.manager, watch.member.community)
@@ -137,6 +259,10 @@ class BasePlugin:
     def get_auth_kind(self):
         """How a source signs in to its service: AUTH_KIND_OAUTH, AUTH_KIND_KEY or AUTH_KIND_NONE."""
         return AUTH_KIND_NONE
+
+    def get_source_identity_fields(self):
+        """The Source fields that say which account or organisation a source is for."""
+        return ('auth_id', 'server')
 
     # Whether a check's reason may quote the HTTP status. Connectors whose server the
     # user typed in leave it out.

@@ -1,4 +1,4 @@
-from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout
+from corm.plugins import BasePlugin, PluginImporter, AUTH_KIND_OAUTH, auth_check_timeout, pending_reconnect, finish_reconnect, find_existing_source, update_existing_source
 from corm.plugins.exceptions import AuthCheckInconclusive, AuthenticationFailed
 from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 from time import sleep
@@ -43,7 +43,7 @@ USER_PROFILE_URL = 'https://oauth.reddit.com/user/%(user)s/about'
 
 def authenticate(request):
     community = get_object_or_404(Community, id=request.session['community'])
-    if not community.management.can_add_source():
+    if not community.management.can_add_source() and pending_reconnect(request, "corm.plugins.reddit") is None:
         messages.warning(request, "You have reach your maximum number of Sources. Upgrade your plan to add more.")
         return redirect('sources', community_id=community.id)
     client_id = settings.REDDIT_CLIENT_ID
@@ -74,6 +74,12 @@ def callback(request):
         }
         token = client.fetch_token(TOKEN_URL, code=request.GET.get('code', None), auth=HTTPBasicAuth(client_id, client_secret), headers=ua_header)
         cred, created = UserAuthCredentials.objects.update_or_create(user=request.user, connector="corm.plugins.reddit", server="https://www.reddit.com", defaults={"auth_secret": token['access_token'], "auth_refresh": token.get('refresh_token', None)})
+        reconnecting = pending_reconnect(request, "corm.plugins.reddit")
+        if reconnecting is not None:
+            return finish_reconnect(request, reconnecting, token['access_token'])
+        existing = find_existing_source(Source(community=community, connector="corm.plugins.reddit", server="https://www.reddit.com", auth_id=None))
+        if existing is not None:
+            return update_existing_source(request, existing, token['access_token'])
         source, created = Source.objects.update_or_create(community=community, auth_id=None, connector="corm.plugins.reddit", server="https://www.reddit.com", defaults={'name':"Reddit", 'icon_name': 'fab fa-reddit', 'auth_secret': token['access_token']})
         if created:
             messages.success(request, 'Your Reddit account has been connected!')
