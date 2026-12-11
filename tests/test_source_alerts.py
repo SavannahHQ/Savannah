@@ -306,3 +306,28 @@ def test_an_unexpected_error_fails_the_command(acme, github, web, monkeypatch):
 
     with pytest.raises(CommandError):
         run_check()
+
+
+# Further cases
+
+
+def test_a_reconnect_that_cannot_be_checked_lets_the_next_failure_alert(
+    owner_client, acme, github, web
+):
+    from test_source_reconnect import expect_new_sign_in, sign_in_again, start_reconnect
+
+    refuse(web)
+    check_source_auth(github)
+    mail.outbox.clear()
+    expect_new_sign_in("corm.plugins.github", web)
+    web.responses[("GET", "https://api.github.com/users/acme")] = json_answer(
+        {"message": "Server error"}, status=502
+    )
+    sign_in_again(owner_client, start_reconnect(owner_client, github))
+    github.refresh_from_db()
+    assert github.auth_status == Source.AUTH_UNKNOWN
+    refuse(web)
+
+    check_source_auth(github)
+
+    assert recipients() == ["olivia@example.com"]

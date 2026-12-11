@@ -211,9 +211,11 @@ def finish_reconnect(request, source, auth_secret, account=None, server=None, ac
         return redirect(page)
     source.auth_secret = auth_secret
     # The old status was for the old sign-in; the check below records the new one's.
+    # A failure of the new sign-in is a new failure, so it alerts again.
     source.auth_status = Source.AUTH_UNKNOWN
     source.auth_error = None
-    fields = ['auth_secret', 'auth_status', 'auth_error']
+    source.auth_alerted = None
+    fields = ['auth_secret', 'auth_status', 'auth_error', 'auth_alerted']
     if server and server != source.server:
         source.server = server
         fields.append('server')
