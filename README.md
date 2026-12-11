@@ -75,6 +75,24 @@ Once you've created your `Source` you can run the importers with
 ./env/bin/python manage.py import (slack|github|discourse|rss)
 ```
 
+### Source sign-ins
+
+Most sources sign in to their service, with a connected account or an API key. The `Sign-ins` button on the `Sources` page shows whether each source can still sign in, and when it was last checked. There you can:
+
+- check a source's sign-in now (once a minute per source),
+- reconnect a source whose connected account has stopped working, which keeps its channels, conversations and members,
+- give a source that uses an API key a new key, which is only saved once the service accepts it.
+
+Adding a source the community already has offers to reconnect the existing one instead. Deleting a source shows what would be lost and offers to disable it instead.
+
+When a source's sign-in starts failing, during an import or a check, Savannah emails the community's managers once, unless they have turned emails off, and shows a notification. It does not email again until the sign-in works again. To check every enabled source in active communities, with one request each, run:
+
+```
+./env/bin/python manage.py check_source_auth
+```
+
+`--community` or `--source` limits it to one community or source, `--dry-run` lists the sources it would check, and `--pause` sets the seconds between sources (default 1). It exits with an error only when a source could not be checked at all, not when a sign-in is failing.
+
 ### Tagging data
 
 You can create `Tags` for your members and conversations from the Django admin interface. If you specify keywords for your tag, all imported conversations will be checked for those keywords and, if found, that `Tag` will be automatically applied to them.
