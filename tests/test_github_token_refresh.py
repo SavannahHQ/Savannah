@@ -764,3 +764,32 @@ def test_updating_member_details_skips_a_source_whose_renewal_cannot_finish(
     source.refresh_from_db()
     assert source.auth_status == Source.AUTH_OK
     assert source.auth_refresh == OLD_REFRESH
+
+
+
+def test_importing_new_sources_renews_a_sign_in_they_share_once(acme, web, github_app):
+    Community.objects.filter(pk=acme.community.pk).update(status=Community.ACTIVE)
+    expired = now() - datetime.timedelta(minutes=1)
+    first = expiring_source(acme.community, expired)
+    second = expiring_source(acme.community, expired)
+    Source.objects.filter(pk=second.pk).update(auth_id="acme-labs")
+    for source, owner in ((first, "acme"), (second, "acme-labs")):
+        Channel.objects.create(
+            source=source, name="one", origin_id=f"https://github.com/{owner}/one"
+        )
+        web.responses[("GET", f"https://api.github.com/repos/{owner}/one/issues")] = (
+            NO_ISSUES
+        )
+    web.responses[("POST", TOKEN_URL)] = renewed()
+
+    call_command("import", "github", new_only=True)
+
+    assert len(token_requests(web)) == 1
+    for source in (first, second):
+        source.refresh_from_db()
+        assert source.auth_secret == NEW_TOKEN
+        assert source.auth_refresh == NEW_REFRESH
+        assert source.first_import is not None
+
+
+# Checking the sign-in

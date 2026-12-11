@@ -79,7 +79,9 @@ class Command(BaseCommand):
             print("Importing %s" % source)
             if new_only:
                 source.first_import = datetime.datetime.utcnow()
-                source.save()
+                # Only first_import: the sign-in may have been renewed since the
+                # sources were read, by the import of another source sharing it.
+                source.save(update_fields=['first_import'])
             try:
                 plugin = ConnectionManager.CONNECTOR_PLUGINS[source.connector]
                 importer = plugin.get_source_importer(source)
@@ -97,7 +99,7 @@ class Command(BaseCommand):
                 print("Failed to import Source %s: %s" % (source, e))
                 if new_only:
                     source.first_import = None
-                    source.save()
+                    source.save(update_fields=['first_import'])
                 continue
 
             try:
@@ -111,5 +113,5 @@ class Command(BaseCommand):
                 print(e)
                 if new_only:
                     source.first_import = None
-                    source.save()
+                    source.save(update_fields=['first_import'])
         print("Import complete!")
