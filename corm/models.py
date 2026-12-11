@@ -1,4 +1,5 @@
 import datetime, pytz
+import logging
 import uuid
 from django.apps import apps
 from django.db import models
@@ -839,6 +840,9 @@ class Source(models.Model):
     # A short, fixed description of why signing in failed. Never a token, a header or
     # a service's own answer.
     auth_error = models.CharField(max_length=AUTH_ERROR_LENGTH, null=True, blank=True)
+    # When the managers were told the sign-in had started failing. Cleared once it
+    # works again, so the next failure is told too.
+    auth_alerted = models.DateTimeField(null=True, blank=True)
 
     @property
     def import_failed(self):
@@ -850,6 +854,28 @@ class Source(models.Model):
         self.auth_status = status
         self.auth_error = (reason or "")[:self.AUTH_ERROR_LENGTH] or None
         self.save(update_fields=["auth_status", "auth_checked", "auth_error"])
+        if status == self.AUTH_FAILING:
+            self._alert_failing_sign_in()
+        elif status == self.AUTH_OK:
+            # Working again, so the next failure is told too.
+            Source.objects.filter(pk=self.pk, auth_alerted__isnull=False).update(auth_alerted=None)
+            self.auth_alerted = None
+
+    def _alert_failing_sign_in(self):
+        """Tell the managers once that this source can no longer sign in."""
+        if not self.enabled:
+            return
+        now = datetime.datetime.utcnow()
+        # Only the process whose update claims the alert sends it.
+        claimed = Source.objects.filter(pk=self.pk, auth_alerted__isnull=True).update(auth_alerted=now)
+        if claimed != 1:
+            return
+        self.auth_alerted = now
+        from corm.email import alert_managers_of_failing_sign_in
+        try:
+            alert_managers_of_failing_sign_in(self)
+        except Exception as e:  # noqa: BLE001 - an alert must not stop the import or check
+            logging.getLogger(__name__).warning("Sign-in alert for source %s raised %s", self.pk, type(e).__name__)
 
     def record_auth_checked(self):
         """Note that the sign-in was checked, without changing its status or reason."""

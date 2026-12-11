@@ -1,0 +1,15 @@
+{% extends "emails/base.txt"%}
+
+{% block email_body %}{% autoescape off %}
+# A source can no longer sign in
+
+Savannah can no longer sign in to {{source.connector_name}} for {{source.name}} in {{community.name}}, so its imports have stopped.
+
+Reason: {{source.auth_error|default:"The service refused the sign-in"}}
+
+Reconnect it, or give it a new key, on the source sign-ins page:
+{{SITE_ROOT}}{% url 'source_auth' community.id %}
+
+You will not get another email about this source until its sign-in works again.
+{% endautoescape %}
+{% endblock %}

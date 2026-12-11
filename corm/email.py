@@ -79,3 +79,60 @@ def send_message(sender, category, to, subject, text_body, html_body, member=Non
         body=text_body,
         ok=success,
     )
+
+
+class SourceSignInFailingEmail(EmailMessage):
+    """Tells a manager that a source can no longer sign in to its service."""
+
+    def __init__(self, source):
+        super().__init__(source.community.owner, source.community)
+        # One line, whatever the source is called.
+        self.subject = "Savannah can no longer sign in for %s" % " ".join(source.name.split())
+        self.category = "source_sign_in_failing"
+        self.context.update({"source": source})
+        self.text_body = "emails/source_sign_in_failing.txt"
+        self.html_body = "emails/source_sign_in_failing.html"
+
+
+def source_alert_addresses(community):
+    """Where to email each of the community's managers who has not turned emails off."""
+    from corm.models import ManagerProfile
+
+    if community.managers is not None:
+        users = community.managers.user_set.filter(is_active=True)
+    else:
+        users = User.objects.filter(pk=community.owner_id, is_active=True)
+    profiles = {profile.user_id: profile for profile in ManagerProfile.objects.filter(community=community)}
+    addresses = []
+    for user in users.order_by("pk"):
+        profile = profiles.get(user.pk)
+        if profile is not None and not profile.send_notifications:
+            continue
+        address = profile.email if profile is not None else user.email
+        if address and address not in addresses:
+            addresses.append(address)
+    return addresses
+
+
+def alert_managers_of_failing_sign_in(source):
+    """Email the managers, and show them in Savannah, that a source can no longer sign in.
+
+    Only the source's name, its service, the fixed reason and a link are sent.
+    """
+    from django.shortcuts import reverse
+    from notifications.signals import notify
+
+    community = source.community
+    link = reverse("source_auth", kwargs={"community_id": community.pk})
+    notify.send(
+        source,
+        recipient=community.managers or community.owner,
+        verb="can no longer sign in to import into",
+        target=community,
+        level="error",
+        icon_name="fas fa-key",
+        link=link,
+    )
+    addresses = source_alert_addresses(community)
+    if addresses:
+        SourceSignInFailingEmail(source).send(addresses)
