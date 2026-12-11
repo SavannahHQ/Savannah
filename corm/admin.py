@@ -71,7 +71,30 @@ def isNotZero(parameter_name, title=None):
 
 # Register your models here.
 
-class UserAuthAdmin(admin.ModelAdmin):
+class SignInFieldsMixin:
+    """Shows whether a sign-in's tokens are set, and leaves them as they are on save.
+
+    Tokens change as sign-ins are renewed, so a form opened earlier would put back
+    one that no longer works.
+    """
+    sign_in_fields = ("auth_secret", "auth_refresh", "auth_expires")
+
+    def get_exclude(self, request, obj=None):
+        return tuple(super().get_exclude(request, obj) or ()) + self.sign_in_fields
+
+    def get_readonly_fields(self, request, obj=None):
+        return tuple(super().get_readonly_fields(request, obj)) + ("has_access_token", "has_refresh_token", "auth_expires")
+
+    @admin.display(boolean=True, description="Access token set")
+    def has_access_token(self, obj):
+        return bool(obj.auth_secret)
+
+    @admin.display(boolean=True, description="Refresh token set")
+    def has_refresh_token(self, obj):
+        return bool(obj.auth_refresh)
+
+
+class UserAuthAdmin(SignInFieldsMixin, admin.ModelAdmin):
     list_display = ("user", "connector", "server", "auth_id")
     list_filter = ("user", "connector")
 admin.site.register(UserAuthCredentials, UserAuthAdmin)
@@ -159,7 +182,7 @@ class TagAdmin(admin.ModelAdmin):
         return mark_safe("<span style=\"padding: 3px; background-color: #%s\">%s</span>" % (tag.color, tag.color))
 admin.site.register(Tag, TagAdmin)
 
-class SourceAdmin(admin.ModelAdmin):
+class SourceAdmin(SignInFieldsMixin, admin.ModelAdmin):
     list_display = ("name", "enabled", "status", "icon_name", "connector", "community", "contact_count", "contribution_count", "conversation_count", "first_import", "last_import")
     list_filter = (isNotZero("import_failed_attempts", "import failures"), "connector", "community", "enabled", "first_import", "last_import")
     date_hierarchy='first_import'
