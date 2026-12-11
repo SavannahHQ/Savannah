@@ -219,22 +219,43 @@ def test_reconnect_leaves_a_disabled_source_disabled_unless_asked(
     assert source.auth_secret == NEW_TOKEN
 
 
-def test_a_reconnect_left_too_long_is_forgotten(owner_client, acme, web):
-    source = connected_source(acme.community, "corm.plugins.github", web)
-    expect_new_sign_in("corm.plugins.github", web)
-    approval = start_reconnect(owner_client, source)
-    session = owner_client.session
+def expire_the_reconnect(client):
+    session = client.session
     session[RECONNECT_SESSION_KEY]["expires"] = (
         datetime.datetime.utcnow() - datetime.timedelta(minutes=1)
     ).timestamp()
     session.save()
 
+
+def test_a_reconnect_left_too_long_changes_nothing(owner_client, acme, web):
+    source = connected_source(acme.community, "corm.plugins.github", web)
+    expect_new_sign_in("corm.plugins.github", web)
+    approval = start_reconnect(owner_client, source)
+    expire_the_reconnect(owner_client)
+
     returned = sign_in_again(owner_client, approval)
 
-    assert returned["Location"] == reverse("github_add")
+    assert returned["Location"] == auth_page(acme.community)
     source.refresh_from_db()
     assert source.auth_secret == TOKEN
     assert RECONNECT_SESSION_KEY not in owner_client.session
+    assert "expired" in shown(returned)
+
+
+def test_a_discord_reconnect_left_too_long_adds_no_server(owner_client, acme, web):
+    source = connected_source(acme.community, "corm.plugins.discord", web)
+    Source.objects.filter(pk=source.pk).update(auth_id="999")
+    before = Source.objects.count()
+    expect_new_sign_in("corm.plugins.discord", web)
+    approval = start_reconnect(owner_client, source)
+    expire_the_reconnect(owner_client)
+
+    returned = sign_in_again(owner_client, approval)
+
+    assert Source.objects.count() == before
+    assert not Source.objects.filter(auth_id="81384788765712384").exists()
+    assert returned["Location"] == auth_page(acme.community)
+    assert "expired" in shown(returned)
 
 
 def test_reconnect_with_a_different_workspace_changes_nothing(owner_client, acme, web):

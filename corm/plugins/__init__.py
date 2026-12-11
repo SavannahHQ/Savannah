@@ -84,13 +84,17 @@ def check_source_auth(source, after_reconnect=False):
 
 
 # Reconnecting a source: the sign-ins page records which source is being reconnected
-# and sends the manager to the connector's sign-in with ?reconnect=<source id>. That
-# sign-in ties the reconnect to the OAuth state it starts, and only the callback for
-# that same sign-in hands the new token to the source. Any other sign-in with the
-# connector drops the reconnect and adds a source as usual.
+# and sends the manager to the connector's sign-in with ?reconnect=<source id>. When
+# that sign-in starts, it records its oauth_state with the pending reconnect. A later
+# sign-in for the same connector replaces that state if it carries the same
+# ?reconnect, or drops the pending reconnect if it does not. The callback reconnects
+# the source only while the session's oauth_state is the one recorded.
 RECONNECT_SESSION_KEY = 'source_reconnect'
 RECONNECT_LIFETIME = datetime.timedelta(minutes=15)
 RECONNECT_PARAMETER = 'reconnect'
+# pending_reconnect's answer when this sign-in was started as a reconnect that can no
+# longer be finished: it has expired, or the source or its community has changed.
+RECONNECT_EXPIRED = object()
 
 
 def user_manages(user, community):
@@ -156,15 +160,23 @@ def bind_reconnect(request, connector):
 
 
 def pending_reconnect(request, connector):
-    """The source this sign-in's callback should reconnect, or None to add as usual."""
+    """The source this sign-in's callback should reconnect, or None to add as usual.
+
+    RECONNECT_EXPIRED when the sign-in was started as a reconnect that can no longer
+    be finished; finish_reconnect then changes and adds nothing.
+    """
     pending = request.session.get(RECONNECT_SESSION_KEY)
     if not pending or pending.get('connector') != connector:
         return None
     source = None
+    started_as_reconnect = False
     if pending.get('state') and pending.get('state') == request.session.get('oauth_state'):
+        started_as_reconnect = True
         source = _reconnect_source(request, pending, connector)
     if source is None:
         request.session.pop(RECONNECT_SESSION_KEY, None)
+        if started_as_reconnect:
+            return RECONNECT_EXPIRED
     return source
 
 
@@ -189,6 +201,9 @@ def finish_reconnect(request, source, auth_secret, account=None, server=None, ac
     connectors whose source is tied to one. A sign-in for a different one changes
     nothing. account_name is how to name the signed-in account to the manager.
     """
+    if source is RECONNECT_EXPIRED:
+        messages.error(request, "The reconnect had expired, so Savannah changed and added nothing. Please start it again from this page.")
+        return redirect('source_auth', community_id=request.session['community'])
     pending = request.session.pop(RECONNECT_SESSION_KEY, None) or {}
     page = reverse('source_auth', kwargs={'community_id': source.community_id})
     if account is not None and source.auth_id and str(account) != source.auth_id:
