@@ -1,3 +1,5 @@
+import datetime
+
 import pytest
 from django.urls import reverse
 
@@ -5,7 +7,10 @@ from corm.models import (
     Channel,
     Contact,
     Contribution,
+    ContributionType,
     Conversation,
+    Event,
+    EventAttendee,
     Member,
     Source,
     UserAuthCredentials,
@@ -221,6 +226,34 @@ def test_removing_a_source_says_what_would_be_lost(owner_client, acme):
     assert "2 members would be left with no identity" in page
     assert page.index('name="disable_source"') < page.index('name="delete_confirm"')
     assert "permanent" in page.lower()
+
+
+def test_removing_a_source_counts_everything_deleting_it_would_remove(
+    owner_client, acme
+):
+    source = acme.source
+    Contribution.objects.create(
+        community=acme.community,
+        source=source,
+        channel=None,
+        contribution_type=ContributionType.objects.get(source=source),
+        origin_id="pr-2",
+        title="A contribution with no channel",
+        author=acme.member,
+        timestamp=datetime.datetime.utcnow(),
+    )
+
+    response = owner_client.post(
+        sources_page(acme.community), {"remove_source": source.pk}
+    )
+
+    page = response.content.decode()
+    assert Contribution.objects.filter(source=source).count() == 2
+    assert "2 contributions" in page
+    assert Event.objects.filter(source=source).count() == 1
+    assert "1 event<" in page
+    assert EventAttendee.objects.filter(event__source=source).count() == 1
+    assert "1 event attendance" in page
 
 
 def test_disable_instead_keeps_the_source(owner_client, acme):

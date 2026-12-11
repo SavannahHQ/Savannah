@@ -49,8 +49,11 @@ class Sources(SavannahView):
     def removal_context(self, source):
         """What deleting a source would take with it, for the confirmation page."""
         channels = source.channel_set.count()
-        conversations = Conversation.objects.filter(channel__source=source).count()
-        contributions = Contribution.objects.filter(channel__source=source).count()
+        conversations = Conversation.objects.filter(source=source).count()
+        contributions = Contribution.objects.filter(source=source).count()
+        events = Event.objects.filter(source=source).count()
+        attendances = EventAttendee.objects.filter(event__source=source).count()
+        company_groups = SourceGroup.objects.filter(source=source).count()
         identities = source.contact_set.count()
         other_identity = Contact.objects.filter(member=OuterRef('member')).exclude(source=source)
         stranded = Contact.objects.filter(source=source).annotate(has_other=Exists(other_identity)).filter(has_other=False).values('member').distinct().count()
@@ -60,6 +63,9 @@ class Sources(SavannahView):
                 (channels, pluralize(channels, "channel")),
                 (conversations, pluralize(conversations, "conversation")),
                 (contributions, pluralize(contributions, "contribution")),
+                (events, pluralize(events, "event")),
+                (attendances, pluralize(attendances, "event attendance")),
+                (company_groups, pluralize(company_groups, "company group link")),
                 (identities, pluralize(identities, "identity", "identities")),
             ],
             'stranded_members': stranded,
