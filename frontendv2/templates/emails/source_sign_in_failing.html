@@ -3,7 +3,7 @@
 {% block email_body %}
 <h3>A source can no longer sign in</h3>
 
-<p>Savannah can no longer sign in to <b>{{source.connector_name}}</b> for <b>{{source.name}}</b> in {{community.name}}, so its imports have stopped.</p>
+<p>Savannah can no longer sign in to <b>{{source.connector_name}}</b> for the source "<b>{{source.name}}</b>" in the {{community.name}} community, so its imports have stopped.</p>
 
 <p>Reason: {{source.auth_error|default:"The service refused the sign-in"}}</p>
 

@@ -3,7 +3,7 @@
 {% block email_body %}{% autoescape off %}
 # A source can no longer sign in
 
-Savannah can no longer sign in to {{source.connector_name}} for {{source.name}} in {{community.name}}, so its imports have stopped.
+Savannah can no longer sign in to {{source.connector_name}} for the source "{{source.name}}" in the {{community.name}} community, so its imports have stopped.
 
 Reason: {{source.auth_error|default:"The service refused the sign-in"}}
 

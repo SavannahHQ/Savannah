@@ -165,7 +165,11 @@ def test_the_alert_says_what_failed_and_where_to_fix_it_and_nothing_else(
         assert github.connector_name in text
         assert "The service refused the sign-in (HTTP 401)" in text
         assert sign_ins in text
-    assert "Acme on GitHub" in message.subject
+    assert message.subject == 'Savannah can no longer sign in for "Acme on GitHub"'
+    assert (
+        f"Savannah can no longer sign in to {github.connector_name} for the source "
+        '"Acme on GitHub" in the Acme community, so its imports have stopped.'
+    ) in message.body
 
 
 def test_the_alert_also_shows_in_savannah(acme, manager, github, web):

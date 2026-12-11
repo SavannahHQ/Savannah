@@ -87,7 +87,7 @@ class SourceSignInFailingEmail(EmailMessage):
     def __init__(self, source):
         super().__init__(source.community.owner, source.community)
         # One line, whatever the source is called.
-        self.subject = "Savannah can no longer sign in for %s" % " ".join(source.name.split())
+        self.subject = 'Savannah can no longer sign in for "%s"' % " ".join(source.name.split())
         self.category = "source_sign_in_failing"
         self.context.update({"source": source})
         self.text_body = "emails/source_sign_in_failing.txt"
