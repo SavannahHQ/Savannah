@@ -46,11 +46,16 @@ class EmailMessage(object):
     def render_text(self, template):
         return render_to_string(template, self.context)
 
+# Emails Savannah sends on its own account, which do not count against the daily
+# allowance of the user they are recorded as sent by.
+UNCOUNTED_CATEGORIES = ("source_sign_in_failing",)
+
+
 def remaining_emails_allowed(user):
     recently_sent = EmailRecord.objects.filter(
         sender=user,
         when__gte=datetime.datetime.now() - datetime.timedelta(hours=24),
-    ).count()
+    ).exclude(category__in=UNCOUNTED_CATEGORIES).count()
     if recently_sent < settings.ALLOWED_EMAILS_PER_DAY:
         return settings.ALLOWED_EMAILS_PER_DAY - recently_sent
     else:

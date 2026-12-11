@@ -347,3 +347,15 @@ def test_a_sign_in_that_works_again_before_the_alert_is_claimed_is_not_alerted(
     assert mail.outbox == []
     github.refresh_from_db()
     assert github.auth_alerted is None
+
+
+def test_alerts_do_not_use_up_the_owners_daily_emails(acme, github, web, settings):
+    from corm.email import remaining_emails_allowed
+
+    settings.ALLOWED_EMAILS_PER_DAY = 5
+    refuse(web)
+
+    check_source_auth(github)
+
+    assert recipients() == ["olivia@example.com"]
+    assert remaining_emails_allowed(acme.owner) == 5
