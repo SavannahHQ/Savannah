@@ -44,6 +44,8 @@ class UserAuthCredentials(models.Model):
     auth_id = models.CharField(max_length=256, null=True, blank=True)
     auth_secret = models.CharField(max_length=1024, null=True, blank=True)
     auth_refresh = models.CharField(max_length=1024, null=True, blank=True)
+    # When auth_secret stops working, for services whose tokens expire.
+    auth_expires = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return "%s on %s" % (self.user, ConnectionManager.display_name(self.connector))
@@ -818,6 +820,10 @@ class Source(models.Model):
     server = models.CharField(max_length=256, null=True, blank=True)
     auth_id = models.CharField(max_length=256, null=True, blank=True)
     auth_secret = models.CharField(max_length=1024, null=True, blank=True)
+    # For services whose tokens expire: the token that renews auth_secret, and when
+    # auth_secret stops working. Both empty for services whose tokens do not expire.
+    auth_refresh = models.CharField(max_length=1024, null=True, blank=True)
+    auth_expires = models.DateTimeField(null=True, blank=True)
     api_key = models.CharField(max_length=256, null=True, blank=True)
     icon_name = models.CharField(max_length=256, null=True, blank=True)
     first_import = models.DateTimeField(null=True, blank=True)
