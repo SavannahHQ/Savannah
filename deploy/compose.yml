@@ -52,9 +52,12 @@ services:
     image: postgres:16-bookworm
     restart: unless-stopped
     # Only what the image's entrypoint needs to set up the data directory and
-    # switch from root to the postgres user.
+    # switch from root to the postgres user, and KILL so that the init process
+    # can pass the stop signal on to PostgreSQL.
     cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL]
+    # Time for PostgreSQL's shutdown checkpoint before Docker stops waiting.
+    stop_grace_period: 2m
     security_opt:
       - no-new-privileges:true
     environment:
@@ -90,6 +93,8 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     pull_policy: build
+    # Longer than gunicorn's graceful_timeout, so requests can finish.
+    stop_grace_period: 40s
     environment:
       <<: *app-environment
       # Only the web service changes the schema and refreshes the static files.
