@@ -68,12 +68,17 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./db/10-savannah-role.sh:/docker-entrypoint-initdb.d/10-savannah-role.sh:ro
     networks: [internal]
+    # A small init process runs as PID 1, so PostgreSQL never adopts a stray
+    # process. When one of those exits with an error, PostgreSQL takes it for
+    # one of its own crashing and restarts, cutting off every connection.
+    init: true
     healthcheck:
       # Over TCP: during its first start PostgreSQL listens on the socket only, while
       # it creates the database and roles, and is not ready for the others yet.
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d postgres"]
+      # exec, so a check that times out leaves no pg_isready behind.
+      test: ["CMD-SHELL", "exec pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d postgres -t 3"]
       interval: 5s
-      timeout: 5s
+      timeout: 10s
       retries: 30
     shm_size: 256m
     mem_limit: 2g
